@@ -5,6 +5,13 @@ NTU 学位论文:Understanding and reasoning about safety in Vision Language Act
 - [NTU Dissertation VLA Safety](ntu-dissertation-vla-safety.md) — 学位论文核心决策:因果诊断驱动的推理约束,π0.5 主 backbone,纯仿真,单机
 - [VLA Safety Literature 2025](vla-safety-literature-2025.md) — SafeVLA/AEGIS/LIBERO-Safety/ISS 等关键文献与定位
 
+- [Baseline 仓库与环境](baseline-repos-env.md) — AEGIS(三合一锚点)/openpi/LIBERO/ISS 仓库、权重、Python 版本、uv 环境方案
+- [AEGIS CBF 实现剖析](aegis-cbf-implementation.md) — CBF-QP 细节、VLM(智谱+GroundingDINO)依赖真相与模拟器几何降级路径
+- [uv 产物外迁](uv-store-outside-home.md) — 用户要求:解释器/缓存放项目同级 uv-store,不进 ~/.local,已 gitignore
+
+## 进度日志
+- `复现进度.md` — baseline 复现逐步进展(已完成/进行中/待办,环境决策记录)
+
 ## 项目文件
 
 - `研究计划.md` — 完整研究计划(定位、方法、baseline、指标、时间线、风险)

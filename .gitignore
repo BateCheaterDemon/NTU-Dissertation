@@ -1,0 +1,33 @@
+# ── 项目同级的重型产物(均在本 repo 之外,git 天然不追踪;此处显式声明备忘)──
+#   ../vlsa-aegis/   baseline 复现锚点(openpi + safelibero + AEGIS,~9G)
+#   ../uv-store/     uv 解释器 + 下载缓存(~17G,UV_CACHE_DIR/UV_PYTHON_INSTALL_DIR 指向此处)
+# 若日后在 personal/ 层 git init,由 ../.gitignore 兜底屏蔽。
+vlsa-aegis/
+uv-store/
+
+# Python / uv
+__pycache__/
+*.pyc
+.venv/
+.aegis_venv/
+*.egg-info/
+
+# 数据与权重缓存
+.cache/
+data/
+checkpoints/
+*.hdf5
+*.h5
+*.safetensors
+*.ckpt
+*.pth
+
+# 模型/视频/评测输出
+*.mp4
+videos/
+results/
+wandb/
+
+# 编辑器 / 系统
+.DS_Store
+.ipynb_checkpoints/
