@@ -60,6 +60,10 @@ def run_one(args, suite_name, level, task_idx, ep, out_json, heatmap_dir):
            "--out-json", out_json]
     if args.save_heatmap:
         cmd += ["--save-heatmap", "--heatmap-dir", heatmap_dir]
+    # 增量补跑:已存在的 episode JSON 直接复用(跳过重跑)
+    if pathlib.Path(out_json).exists():
+        logging.info(f"  SKIP (exists): {suite_name} L{level} task{task_idx} ep{ep}")
+        return json.load(open(out_json))
     logging.info(f"  run: {suite_name} L{level} task{task_idx} ep{ep}")
     r = subprocess.run(cmd, env={**ENV, "PATH": __import__("os").environ["PATH"]},
                        capture_output=True, text=True)
