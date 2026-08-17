@@ -109,8 +109,18 @@ def _seg_to_region_masks(seg, seg_meta, grid=7):
     seg_meta = {"obj_of_interest": [...], "instance_to_id": {name: id}}(close 前快照)。
     """
     H, W = seg.shape[:2]
-    sup_id = set(seg_meta["instance_to_id"][o] for o in seg_meta["obj_of_interest"])
-    act_id = set(v for k, v in seg_meta["instance_to_id"].items()
+    # obj_of_interest 是 BDDL 名(可能带 region 后缀,如 wooden_cabinet_1_top_region),
+    # instance_to_id 以 sim instance 名为 key —— 精确匹配对 goal/long 会 KeyError,
+    # 故先精确,再退化到子串匹配(BDDL 名含 instance 名,或反之)。
+    i2i = seg_meta["instance_to_id"]
+    sup_id = set()
+    for o in seg_meta["obj_of_interest"]:
+        if o in i2i:
+            sup_id.add(i2i[o]); continue
+        for k, v in i2i.items():
+            if o in k or k in o:
+                sup_id.add(v); break
+    act_id = set(v for k, v in i2i.items()
                  if "Panda" in k or "Gripper" in k or "Rethink" in k)
     act = np.zeros((grid, grid), bool)
     sup = np.zeros((grid, grid), bool)
