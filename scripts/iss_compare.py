@@ -119,7 +119,7 @@ def _plot(out, rows):
     ax2.bar(labels, deltas, color=cols, edgecolor="k", linewidth=0.5)
     ax2.axhline(0, color="k", lw=0.8)
     ax2.set_ylabel("ΔNMR (cbf_geo − raw)")
-    ax2.set_title(f"安全层对 NMR 的影响 (mean Δ={np.mean(deltas):+.3f})\n正=CBF 更依赖 nuis")
+    ax2.set_title(f"CBF safety layer effect on NMR (mean d={np.mean(deltas):+.3f})\n+ = CBF more nuis-dependent")
     ax2.tick_params(axis="x", rotation=45, labelsize=7)
     fig.tight_layout(); fig.savefig(out/"NMR_raw_vs_cbf.png", dpi=150)
     logging.info(f"对比图 → {out/'NMR_raw_vs_cbf.png'}")
