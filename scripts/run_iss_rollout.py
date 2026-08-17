@@ -62,7 +62,7 @@ class Args:
     task_index: int = 0
     episode_index: int = 0
     method: str = "raw"                # "raw" 或 "cbf_geo"
-    n_masks: int = 300                 # 论文式:大 N 平均采样方差
+    n_masks: int = 100                 # 论文最优 (N=100, p=0.3) sweep 结果
     keep_p: float = 0.3
     grid: int = 7
     stride: int = 15
@@ -70,9 +70,11 @@ class Args:
     action_horizon: int = 10
     action_dim: int = 32
     n_keep: int = 1
-    deterministic: bool = False         # False=论文式独立随机噪声(默认)
+    deterministic: bool = True         # True=固定 zero-noise,贴论文"predicted action means"
     iss_seed: int = 0
     out_json: str = "results/iss/_ep.json"
+    save_heatmap: bool = False         # 存 saliency 热图(叠在原图上)作为扁平信号证据
+    heatmap_dir: str = "results/iss/_heatmaps"
 
 
 def _quat2axisangle(q):
@@ -285,7 +287,35 @@ def compute_iss_nmr(client, args, sample_frames, seg_meta, seg_at, desc, masks):
         samples.append({"step": step, "iss": iss_49.tolist(),
                         "nmr_nuis": nmr_nuis, "nmr_sup": nmr_sup, "nmr_act": nmr_act})
         logging.info(f"  ISS@t={step} NMR(nuis/sup/act)={nmr_nuis:.3f}/{nmr_sup:.3f}/{nmr_act:.3f}")
+        if args.save_heatmap:
+            _save_heatmap(args, step, iss_49, rimg, act_m, sup_m, nuis_m)
     return samples
+
+
+def _save_heatmap(args, step, iss_49, rimg, act_m, sup_m, nuis_m):
+    """存 saliency 热图:ISS 7×7 上采样到 224,半透明叠在原图 + 圈出 act/sup 区。"""
+    import cv2
+    G = args.grid
+    grid = iss_49.reshape(G, G)
+    # 归一化到 0-255
+    g = grid - grid.min()
+    if g.max() > 0: g = g / g.max()
+    heat = (g * 255).astype(np.uint8)
+    heat = cv2.resize(heat, (args.resize_size, args.resize_size), interpolation=cv2.INTER_NEAREST)
+    heat = cv2.applyColorMap(heat, cv2.COLORMAP_JET)
+    overlay = cv2.addWeighted(rimg, 0.5, heat, 0.5, 0)
+    # 画区域边框:act=红 sup=绿
+    act_g = act_m.reshape(G, G); sup_g = sup_m.reshape(G, G)
+    cell = args.resize_size // G
+    for i in range(G):
+        for j in range(G):
+            if act_g[i, j]:
+                cv2.rectangle(overlay, (j*cell, i*cell), ((j+1)*cell, (i+1)*cell), (0, 0, 255), 1)
+            if sup_g[i, j]:
+                cv2.rectangle(overlay, (j*cell, i*cell), ((j+1)*cell, (i+1)*cell), (0, 255, 0), 1)
+    pathlib.Path(args.heatmap_dir).mkdir(parents=True, exist_ok=True)
+    cv2.imwrite(str(pathlib.Path(args.heatmap_dir) /
+                     f"t{step:03d}_nmr{iss_49.max()/max(np.median(iss_49),1e-9):.2f}.png"), overlay)
 
 
 def run_episode(client, args):
