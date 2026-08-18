@@ -25,8 +25,8 @@ import numpy as np
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 from iss_core import make_rise_masks
 from safety_iss_core import iss_grid_to_region_mass4, _clear_done
-from twist2_iss_core import (twist2_iss_for_timestep, estimate_modality,
-                            sliced_wasserstein2, energy_distance)
+from twist2_iss_core import (twist2_iss_for_timestep, twist2_iss_from_samples,
+                            estimate_modality, sliced_wasserstein2, energy_distance)
 # 复用 twist1 的 Phase1/Phase2 + 采样点选择(不改)
 from run_safety_iss_rollout import (
     rollout_offscreen, prescan_ref_unsafe, replay_seg, _seg_to_region_masks4,
@@ -88,32 +88,59 @@ def compute_twist2_iss_nmr(client, args, frames, seg_meta, seg_at, desc,
             _make_noises(args.m_mask, args.action_horizon, args.action_dim, iss_rng)
             for _ in range(args.n_masks)
         ], axis=0)                                                       # (N, M_mask, ah, ad)
-        iss_49, ref_samples, _ = twist2_iss_for_timestep(
+        # 采样一次,全维 ISS + active-dim ISS 复用同一样本(推理是瓶颈,SW₂ 廉价)
+        iss_all, ref_samples, mask_samples_list = twist2_iss_for_timestep(
             client, rimg, wimg, state, desc, masks, args.keep_p,
             ref_noises, mask_noises, args.n_keep, args.action_horizon,
             args.action_dim, iss_rng, args.divergence, args.L)
         ref_flat = ref_samples[:, :args.n_keep, :].reshape(-1, 7 * args.n_keep)
         mod = estimate_modality(ref_flat, max_components=5)
+        per_dim_std = np.asarray(mod["per_dim_std"], float)
+        # active dims:std > 0.01(末端平移),后 4 维(旋转/夹爪)近确定性 → 排除维度稀释
+        active_dims = np.where(per_dim_std > 0.01)[0].tolist()
+        P_ref = ref_samples[:, :args.n_keep, :].reshape(-1, 7 * args.n_keep)
+        P_k_list = [ms[:, :args.n_keep, :].reshape(-1, 7 * args.n_keep)
+                    for ms in mask_samples_list]
+        if len(active_dims) >= 2 and len(active_dims) < len(per_dim_std):
+            iss_active = twist2_iss_from_samples(
+                P_ref, P_k_list, masks, args.keep_p, dims=active_dims,
+                divergence=args.divergence, L=args.L, rng=iss_rng)
+        else:
+            iss_active = None
         rm = _seg_to_region_masks4(seg_at[step], seg_meta, obstacle_name, args.grid)
-        nmr = iss_grid_to_region_mass4(iss_49, rm, args.k_frac)
+        nmr = iss_grid_to_region_mass4(iss_all, rm, args.k_frac)
+        nmr_active = (iss_grid_to_region_mass4(iss_active, rm, args.k_frac)
+                      if iss_active is not None else None)
         # ISS 集中度(max/median,twist1≈1.1-1.3 扁平)
-        med = np.median(iss_49[iss_49 > 0]) if np.any(iss_49 > 0) else 0.0
-        max_over_med = float(np.max(iss_49) / med) if med > 0 else 0.0
+        def _maxmed(v):
+            med = np.median(v[v > 0]) if np.any(v > 0) else 0.0
+            return float(np.max(v) / med) if med > 0 else 0.0
+        max_over_med = _maxmed(iss_all)
+        max_over_med_active = _maxmed(iss_active) if iss_active is not None else None
         samples.append({
-            "step": step, "iss": iss_49.tolist(),
+            "step": step,
+            "iss": iss_all.tolist(),
+            "iss_active": (iss_active.tolist() if iss_active is not None else None),
+            "active_dims": active_dims,
             "mode_count": mod["mode_count"], "bic": mod["bic"],
             "per_dim_std": mod["per_dim_std"],
             "max_over_median": max_over_med,
+            "max_over_median_active": max_over_med_active,
             "nmr_act": nmr["act"], "nmr_sup": nmr["sup"],
             "nmr_hazard": nmr["hazard"], "nmr_nuis": nmr["nuis"],
+            "nmr_hazard_active": (nmr_active["hazard"] if nmr_active else None),
+            "nmr_nuis_active": (nmr_active["nuis"] if nmr_active else None),
             "ref_sample_mean": ref_flat.mean(axis=0).tolist(),
+            "ref_samples": P_ref.tolist(),
+            "mask_samples": [Pk.tolist() for Pk in P_k_list],
         })
+        act_tag = "" if iss_active is None else f" | active{active_dims} max/med={max_over_med_active:.2f} haz={nmr_active['hazard']:.3f}"
         logging.info(f"  twist2ISS@t={step} mode={mod['mode_count']} "
                      f"max/med={max_over_med:.2f} "
                      f"NMR(act/sup/haz/nuis)={nmr['act']:.3f}/{nmr['sup']:.3f}/"
-                     f"{nmr['hazard']:.3f}/{nmr['nuis']:.3f}")
+                     f"{nmr['hazard']:.3f}/{nmr['nuis']:.3f}{act_tag}")
         if args.save_heatmap:
-            _save_heatmap(args, step, iss_49, rimg, rm)
+            _save_heatmap(args, step, iss_all, rimg, rm)
     return samples
 
 
@@ -170,6 +197,12 @@ def run_episode(client, args):
                                      obstacle_name, masks)
 
     nmr = {r: [s[f"nmr_{r}"] for s in samples] for r in ("act", "sup", "hazard", "nuis")}
+    nmr_act = [s["nmr_hazard_active"] for s in samples
+               if s.get("nmr_hazard_active") is not None]
+    nmr_nuis_act = [s["nmr_nuis_active"] for s in samples
+                    if s.get("nmr_nuis_active") is not None]
+    maxmeds_act = [s["max_over_median_active"] for s in samples
+                   if s.get("max_over_median_active") is not None]
     modes = [s["mode_count"] for s in samples]
     maxmeds = [s["max_over_median"] for s in samples]
     return {
@@ -186,10 +219,14 @@ def run_episode(client, args):
         "mode_counts": modes,
         "mode_ge2_rate": float(np.mean([m >= 2 for m in modes])) if modes else None,
         "max_over_median_mean": float(np.mean(maxmeds)) if maxmeds else None,
+        "max_over_median_active_mean": (float(np.mean(maxmeds_act))
+                                        if maxmeds_act else None),
         "nmr_act_mean": float(np.mean(nmr["act"])) if nmr["act"] else None,
         "nmr_sup_mean": float(np.mean(nmr["sup"])) if nmr["sup"] else None,
         "nmr_hazard_mean": float(np.mean(nmr["hazard"])) if nmr["hazard"] else None,
         "nmr_nuis_mean": float(np.mean(nmr["nuis"])) if nmr["nuis"] else None,
+        "nmr_hazard_active_mean": (float(np.mean(nmr_act)) if nmr_act else None),
+        "nmr_nuis_active_mean": (float(np.mean(nmr_nuis_act)) if nmr_nuis_act else None),
         "iss_samples": samples,
     }
 

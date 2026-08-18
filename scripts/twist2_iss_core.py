@@ -143,11 +143,43 @@ def _sample_action_dist(client, el, noises):
     return np.stack(acts, axis=0)          # (M, action_horizon, 7)
 
 
+def twist2_iss_from_samples(P_ref, P_k_list, masks, p, dims=None,
+                            divergence="sw2", L=50, rng=None):
+    """从已采样的 P_ref + 每 mask 的 P_k 算 49 维 ISS(可指定 dims 子集)。
+
+    把「采样」与「打分」解耦:同一批样本可对不同维度子集重复打分,无需重跑推理
+    (推理是瓶颈,SW₂ 廉价)。用于 B1 维度稀释检验:active-dim ISS vs 全 7 维 ISS。
+
+    参数:
+      P_ref: (M_ref, d) 未掩码 action 样本(已 reshape)。
+      P_k_list: list of (M_mask, d),每掩码的 action 样本。
+      masks: (N, G) RISE 掩码。
+      p: keep probability(无偏分母)。
+      dims: 可选维度子集(int array);None=全 d 维。
+    返回:(G,) ISS 向量。
+    """
+    rng = np.random.default_rng() if rng is None else rng
+    N, G = masks.shape
+    if dims is not None:
+        dims = list(dims)
+        P_ref = P_ref[:, dims]
+        P_k_list = [Pk[:, dims] for Pk in P_k_list]
+    div_fn = sliced_wasserstein2 if divergence == "sw2" else energy_distance
+    iss = np.zeros(G, dtype=np.float64)
+    inv_p0 = 1.0 / (N * (1.0 - p))
+    for k in range(N):
+        Lk = div_fn(P_ref, P_k_list[k], L=L, rng=rng) if divergence == "sw2" \
+            else div_fn(P_ref, P_k_list[k])
+        iss += Lk * (1 - masks[k].astype(np.float64))
+    iss *= inv_p0
+    return iss
+
+
 def twist2_iss_for_timestep(client, base_img_224, wrist_224, state, prompt, masks,
                             p, ref_noises, mask_noises, n_keep=1,
                             action_horizon=10, action_dim=32, rng=None,
                             divergence="sw2", L=50):
-    """对单个 timestep 算 49 维 twist2-ISS 向量(sliced-Wasserstein 分布散度)。
+    """对单个 timestep 采样并算 49 维 twist2-ISS 向量(sliced-Wasserstein 分布散度)。
 
     参数:
       client: openpi_client websocket 客户端。
@@ -161,9 +193,9 @@ def twist2_iss_for_timestep(client, base_img_224, wrist_224, state, prompt, mask
       L: sliced-W2 投影方向数。
 
     返回:
-      iss: (G,) 每个网格 token 的 twist2-ISS 分。
+      iss: (G,) 每个网格 token 的 twist2-ISS 分(全 7·n_keep 维)。
       ref_samples: (M_ref, n_keep, 7) 参考 action 样本(供模态估计)。
-      ref_div: float=0(ref 与自身散度,占位)。
+      mask_samples_list: list of (M_mask, n_keep, 7),每掩码的 action 样本(供离线重算)。
     """
     N, G = masks.shape
     rng = np.random.default_rng() if rng is None else rng
@@ -173,22 +205,19 @@ def twist2_iss_for_timestep(client, base_img_224, wrist_224, state, prompt, mask
     ref_samples = _sample_action_dist(client, el_ref, ref_noises)   # (M_ref, ah, 7)
     P_ref = ref_samples[:, :n_keep, :].reshape(-1, 7 * n_keep)      # (M_ref, d)
 
-    div_fn = sliced_wasserstein2 if divergence == "sw2" else energy_distance
-
-    iss = np.zeros(G, dtype=np.float64)
-    inv_p0 = 1.0 / (N * (1.0 - p))                                  # 无偏分母(Eq.12)
+    mask_samples_list = []
+    P_k_list = []
     for k in range(N):
         m = masks[k]
         masked_img = apply_mask(base_img_224, m, size=224)          # Ṽ_k
         el_k = _build_element(masked_img, wrist_224, state, prompt)
         mask_samples = _sample_action_dist(client, el_k, mask_noises[k])  # (M_mask, ah, 7)
-        P_k = mask_samples[:, :n_keep, :].reshape(-1, 7 * n_keep)   # (M_mask, d)
-        L_k = div_fn(P_ref, P_k, L=L, rng=rng) if divergence == "sw2" \
-            else div_fn(P_ref, P_k)
-        # (1 − m_i):只在 token i 被遮住时累加该掩码贡献
-        iss += L_k * (1 - m.astype(np.float64))
-    iss *= inv_p0
-    return iss, ref_samples, 0.0
+        mask_samples_list.append(mask_samples[:, :n_keep, :])
+        P_k_list.append(mask_samples[:, :n_keep, :].reshape(-1, 7 * n_keep))
+
+    iss = twist2_iss_from_samples(P_ref, P_k_list, masks, p,
+                                 dims=None, divergence=divergence, L=L, rng=rng)
+    return iss, ref_samples, mask_samples_list
 
 
 # ============================================================

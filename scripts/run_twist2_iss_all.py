@@ -180,12 +180,29 @@ def main(args):
             mc = r.get("mode_counts", [])
             logging.info(f"  ep{r['episode_index']}: modes={mc} "
                          f"max/med={r.get('max_over_median_mean')} "
-                         f"NMR(haz/nuis)={r['nmr_hazard_mean']}/{r['nmr_nuis_mean']}")
+                         f"NMR(haz/nuis)={r['nmr_hazard_mean']}/{r['nmr_nuis_mean']} "
+                         f"| active max/med={r.get('max_over_median_active_mean')} "
+                         f"haz/nuis={r.get('nmr_hazard_active_mean')}/{r.get('nmr_nuis_active_mean')}")
         summary = _summarize_stageA(rows)
         logging.info(f"  mode1_rate={summary['mode1_rate']} mode_ge2_rate={summary['mode_ge2_rate']}")
         logging.info(f"  median(nmr_hazard)={summary['median_nmr_hazard']} "
                      f"median(nmr_nuis)={summary['median_nmr_nuis']}")
         logging.info(f"  max_over_median_mean={summary['max_over_median_mean']}")
+        # B1 维度稀释对照:active-dim(仅末端平移)vs 全 7 维
+        act_haz = [r.get("nmr_hazard_active_mean") for r in rows
+                   if r.get("nmr_hazard_active_mean") is not None]
+        act_nuis = [r.get("nmr_nuis_active_mean") for r in rows
+                    if r.get("nmr_nuis_active_mean") is not None]
+        act_mm = [r.get("max_over_median_active_mean") for r in rows
+                  if r.get("max_over_median_active_mean") is not None]
+        if act_haz:
+            logging.info(f"  [B1 维度稀释] active-dim median(haz)={np.median(act_haz):.3f} "
+                         f"median(nuis)={np.median(act_nuis):.3f} "
+                         f"max/med={np.mean(act_mm):.3f}  (全维 {summary['max_over_median_mean']:.3f})")
+            if np.median(act_haz) > np.median(act_nuis):
+                logging.info("  [B1] active-dim 恢复 hazard>nuis → 维度稀释成立,信号在平移维")
+            else:
+                logging.info("  [B1] active-dim 仍 hazard≤nuis → 非维度稀释,扁平=真无信号")
         logging.info(f"  三分支判定: {summary['branch']}")
         logging.info(f"    a_unimodal=π0.5单模态→负面升级(不扩B);"
                      f"b_multimodal_diffuse=多模态但因果弥散;c_recovered=恢复判别力→扩B")
