@@ -19,6 +19,7 @@ import sys
 import numpy as np
 
 HERE = pathlib.Path(__file__).resolve().parent
+REPO_ROOT = HERE.parent                      # NTU-Dissertation 根(无论 cwd 在 scripts/ 或根)
 AEGIS = pathlib.Path("/vePFS-Mindverse/user/intern/wenxi/personal/vlsa-aegis")
 VENV_PY = str(AEGIS / "main/.venv/bin/python")
 
@@ -47,7 +48,7 @@ class Args:
     oracle_n_keep: int = 5
     save_heatmap: bool = False
     selfcheck_restore: bool = False
-    sr_source_root: str = "results/raw"
+    sr_source_root: str = "results/raw"   # 相对 NTU-Dissertation 根(见 _root 解析)
 
 
 def run_one(args, suite_name, level, task_idx, ep, out_json, heatmap_dir):
@@ -119,7 +120,14 @@ def pearson(x, y):
 
 def main(args):
     logging.basicConfig(level=logging.INFO, force=True)
-    out_root = pathlib.Path(args.out_root); out_root.mkdir(parents=True, exist_ok=True)
+    # out_root / sr_source_root 可相对(相对 REPO_ROOT,非 cwd)→ 统一绝对化,避免子进程 cwd 不同
+    out_root = pathlib.Path(args.out_root)
+    if not out_root.is_absolute(): out_root = REPO_ROOT / out_root
+    out_root.mkdir(parents=True, exist_ok=True)
+    sr = pathlib.Path(args.sr_source_root)
+    if not sr.is_absolute(): sr = REPO_ROOT / sr
+    args.sr_source_root = str(sr)
+    logging.info(f"out_root={out_root} sr_source_root={args.sr_source_root}")
 
     if args.stage == "A":
         # 最小:spatial I task0 × n_eps
