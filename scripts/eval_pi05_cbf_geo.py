@@ -66,6 +66,11 @@ class Args:
     # False: 用主 geom(g0) AABB size 作轴对齐半轴, 跳过 MVEE(更快更稳)
     use_mvee: bool = False
 
+    # 障碍物椭球膨胀系数(诊断用):Q2_diag *= inflate,扩大 CBF 保护范围。
+    # >1 = 椭球变大 → 更早触发约束;=1 = 原始(默认)。
+    # 用于诊断 gap 是否来自保护余量不足 vs 末端单点盲区(arm-body 碰撞)。
+    obstacle_inflate: float = 1.0
+
     # Output
     video_out_path: str = "results_cbf_geo"
     results_json: str = "results_cbf_geo/summary.json"
@@ -116,7 +121,7 @@ def _identify_obstacle(obs, env):
     return None
 
 
-def _fit_obstacle_ellipsoid_gt(env, obstacle_name, use_mvee):
+def _fit_obstacle_ellipsoid_gt(env, obstacle_name, use_mvee, inflate=1.0):
     """用模拟器 ground-truth 几何构造障碍物椭球 (p2, R2, Q2_diag)。
 
     返回 (p2, R2, Q2_diag),与 main_aegis.fit_ellipse 的语义一致:
@@ -141,6 +146,7 @@ def _fit_obstacle_ellipsoid_gt(env, obstacle_name, use_mvee):
         g0 = geoms[0]
         Q2_diag = np.abs(model.geom_size[g0]).astype(float).copy()
         R2 = quat_R(data.body_xquat[bid])
+        Q2_diag = Q2_diag * inflate   # 诊断:膨胀椭球
         return p2, R2, Q2_diag
 
     # MVEE 方案:收集全部 geom AABB 世界角点 → fit_ellipse
@@ -250,7 +256,7 @@ def eval_libero(args: Args) -> None:
                 model.body_pos[eef_body_id] = ball_pos
                 model.body_quat[eef_body_id] = eef_quat[[3, 0, 1, 2]]
                 # ground-truth 障碍物椭球
-                p2, R2, Q2_diag = _fit_obstacle_ellipsoid_gt(env, obstacle_name, args.use_mvee)
+                p2, R2, Q2_diag = _fit_obstacle_ellipsoid_gt(env, obstacle_name, args.use_mvee, args.obstacle_inflate)
                 z_fixed = (p2 - p1)
                 z_fixed = z_fixed / np.linalg.norm(z_fixed)
                 flag_safety_control = True

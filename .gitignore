@@ -26,6 +26,7 @@ checkpoints/
 *.mp4
 videos/
 results/
+results_cbf_*/
 wandb/
 
 # 编辑器 / 系统
