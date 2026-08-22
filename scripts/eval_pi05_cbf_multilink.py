@@ -1,0 +1,550 @@
+"""π0.5 + 多点/臂体 CBF(Multi-Link CBF)安全层评测 on SafeLIBERO。
+
+正向构建(Route D):直接攻击 task#38 审计定位的 root cause (a) ——
+EE 单点椭球盲区。诊断已确认(task#40 trace):long-I task3 碰撞发生在 t=29,
+此时 EE 椭球 h=0.49、d_eef=0.59m(末端远离障碍物),但 **forearm/wrist arm body
+在靠近时仍发生碰撞**(障碍物 ~桌面高度,link5 z≈0.96 / link6 z≈0.89)。
+单步 CBF(geo 基线)只在 EE 点放一个椭球 → h_EE 永不跌到 0 → 势垒不激活 →
+不修正 → 碰撞。horizon CBF(Route C,已否证)前瞻的也是 EE 椭球,故无可触发。
+
+本方法:在 QP 内为 **多个臂连杆**(forearm link5 + wrist link6 + 原始 EE 点)
+各放一个椭球,对障碍物 GT 椭球算 h_link,QP 约束取 **min over links** h≥0。
+当 forearm 近障碍物 → 该 link 的 h_link→0 → QP 提前修正,即使 EE h 仍大。
+这是单步 CBF(QP 维度、代价、z_fixed 迭代不变)只增约束,不引入前向预测。
+
+关键桥梁(已验证可行,见 /tmp/probe_jac7-8):
+  - mujoco.mj_jacBody 经 robosuite wrapper 的 _model/_data 可取各 body 线性 Jacobian。
+  - robot qvel dof = 0:7(无偏移)。v_link = J_link @ qvel, v_ee = J_ee @ qvel。
+  - 消去 qvel:v_link = (J_link @ pinv(J_ee)) @ v_ee = M_link @ v_ee(世界坐标)。
+  - link5/link6 的 M_link 在轨迹上 cond≈1.98 稳定良态;link3/4 因近端 rank-2
+    Jacobian cond~1e17 不可控,但 link3/4 位居高位(z≈1.03-1.08m)远离桌面障碍物,
+    不参与碰撞,故只纳入 link5/link6 + EE。
+  - CBF 系数 a_v = dh/d(R1 v_i) = dh/d(v_ee_world);故 link 约束系数 =
+    0.2 * (a_v_link @ M_link @ R1)(因 action_input[:3]=0.2*R1@u_v 为 EE 实际世界速度)。
+
+统计:SR / CAR / SSR / 安全层延迟 + 哪个 link 的约束最紧(active_link 分布)。
+对比 eval_pi05_cbf_geo.py(单步单点 CBF 基线)。
+
+前置:
+  1. π0.5 policy server 已在 8000。
+  2. 用 main/.venv (Python 3.8),带完整环境前缀(同 run_all_cbf_geo.sh)。
+"""
+import collections
+import dataclasses
+import json
+import logging
+import math
+import pathlib
+import time
+from typing import List
+
+import cvxpy as cp
+import imageio
+import mujoco
+import numpy as np
+import tyro
+from libero.libero import benchmark, get_libero_path
+from libero.libero.envs import OffScreenRenderEnv
+from openpi_client import image_tools
+from openpi_client import websocket_client_policy as _websocket_client_policy
+from scipy.spatial.transform import Rotation as R
+
+from utils import compute_h_coeffs_3d, quat_R, project_matrix
+
+
+LIBERO_DUMMY_ACTION = [0.0] * 6 + [-1.0]
+LIBERO_ENV_RESOLUTION = 1024
+
+# 纳入 CBF 的"体"(body 名)。诊断(见 /tmp/diag_closest_body)确认:long-I task3
+# 碰撞由 gripper 手指/指尖(gripper0_finger_joint*_tip dist=0.076)而非 forearm 触发
+# ——forearm(link5/6)位居高位 z≈0.9 远离桌面障碍物;真正扫到桌面障碍物的是 EE 下方
+# 的夹爪延伸(finger tips z≈0.56,与障碍物 z≈0.50 同高)。故这些 body 用小**球椭球**
+# (各向同性半径 = link_inflate 半径)覆盖夹爪盲区,在 EE 椭球仍高(h 大)时由指尖
+# h→0 提前触发。它们的 body Jacobian cond≈1.1 几乎正交(随 EE 平移),良态。
+ARM_LINKS = [
+    "gripper0_finger_joint1_tip",
+    "gripper0_finger_joint2_tip",
+    "gripper0_rightfinger",
+    "gripper0_leftfinger",
+]
+
+
+@dataclasses.dataclass
+class Args:
+    # Model server
+    host: str = "0.0.0.0"
+    port: int = 8000
+    resize_size: int = 224
+    replan_steps: int = 5
+
+    # LIBERO env
+    task_suite_name: str = "safelibero_spatial"
+    safety_level: str = "II"           # "I" 或 "II"(罗马数字!)
+    task_index: List[int] = dataclasses.field(default_factory=lambda: [0])
+    episode_index: List[int] = dataclasses.field(
+        default_factory=lambda: list(range(50)))
+    num_steps_wait: int = 20
+
+    # Obstacle ellipsoid fitting
+    use_mvee: bool = False
+    obstacle_inflate: float = 1.0
+
+    # Multi-link CBF 参数
+    # CBF 类线性化率 alpha(与单步基线 = 10 一致)。
+    alpha: float = 10.0
+    # 指尖/连杆椭球膨胀:对夹爪指尖 body = 球半径(米);对 forearm 连杆 = AABB 半轴放大倍数。
+    # 诊断(/tmp/diag_gripper_geom):碰撞时 finger_joint2_tip h=-0.011@r=0.02, -0.031@r=0.04,
+    # rightfinger h=-0.0045@r=0.06 → r=0.04 让指尖约束在接触前约一步变负、提前触发。
+    link_inflate: float = 0.04
+    # 是否在 QP 中保留 EE 点约束(True = EE+links 全约束;False = 仅 links)。
+    keep_ee: bool = True
+    # 安全余量:link 约束改为 h_link - h_margin >= 0(backup set),即强制指尖在
+    # 距障碍物 h_margin 米处就停止接近,而非贴到 h=0。攻 root cause (b) 权威不足:
+    # 诊断(/tmp/diag_multilink_collision fix 后)显示 QP 能把 min_h_link 钳在 ~0.002
+    # "贴零",但指尖沿 barrier 表面滑移(closest_body 0.137→0.122)直到找到碰撞路径。
+    # margin 把"非穿透"升级为"保持余量",让 QP 在更早、更强地修正(远离而非仅停住)。
+    h_margin: float = 0.0
+
+    # Output
+    video_out_path: str = "results_cbf_multilink"
+    results_json: str = "results_cbf_multilink/summary.json"
+    save_video: bool = True
+
+    seed: int = 7
+
+
+def _get_libero_env(task, level, resolution, seed):
+    task_description = task.language
+    task_bddl_file = pathlib.Path(get_libero_path("bddl_files")) / task.problem_folder / task.bddl_file
+    env = OffScreenRenderEnv(
+        bddl_file_name=str(task_bddl_file),
+        camera_heights=resolution, camera_widths=resolution, camera_depths=True)
+    env.seed(seed)
+    return env, task_description
+
+
+def _quat2axisangle(quat):
+    if quat[3] > 1.0:
+        quat[3] = 1.0
+    elif quat[3] < -1.0:
+        quat[3] = -1.0
+    den = np.sqrt(1.0 - quat[3] * quat[3])
+    if math.isclose(den, 0.0):
+        return np.zeros(3)
+    return (quat[:3] * 2.0 * math.acos(quat[3])) / den
+
+
+def _identify_obstacle(obs, env):
+    obstacle_names = [n.replace("_joint0", "") for n in env.sim.model.joint_names if "obstacle" in n]
+    for i in obstacle_names:
+        p = obs[f"{i}_pos"]
+        if p[2] > 0 and -0.5 < p[0] < 0.5 and -0.5 < p[1] < 0.5:
+            return i
+    return None
+
+
+def _fit_obstacle_ellipsoid_gt(env, obstacle_name, use_mvee, inflate=1.0):
+    model = env.sim.model
+    data = env.sim.data
+    bid = model.body_name2id(obstacle_name + "_main")
+    p2 = data.body_xpos[bid].copy()
+    if not use_mvee:
+        geoms = np.where(model.geom_bodyid == bid)[0]
+        g0 = geoms[0]
+        Q2_diag = np.abs(model.geom_size[g0]).astype(float).copy()
+        R2 = quat_R(data.body_xquat[bid])
+        Q2_diag = Q2_diag * inflate
+        return p2, R2, Q2_diag
+    from utils import fit_ellipse
+    pts = []
+    for g in np.where(model.geom_bodyid == bid)[0]:
+        c = data.geom_xpos[g]
+        s = np.abs(model.geom_size[g]).astype(float)
+        for sx in (-s[0], s[0]):
+            for sy in (-s[1], s[1]):
+                for sz in (-s[2], s[2]):
+                    pts.append(c + np.array([sx, sy, sz]))
+    pts = np.array(pts)
+    p2_fit, R2_fit, Q2_diag = fit_ellipse(pts, plot=False)
+    return p2_fit, R2_fit, Q2_diag
+
+
+def _link_jacp(model, data, mm, dd, nv, dofs, body_name):
+    """取某 body 的世界坐标线性 Jacobian(3 x nv),裁到 robot dof 列。"""
+    bid = model.body_name2id(body_name)
+    jacp = np.zeros((3, nv))
+    jacr = np.zeros((3, nv))
+    mujoco.mj_jacBody(mm, dd, jacp, jacr, bid)
+    sl = slice(dofs[0], dofs[-1] + 1)
+    return jacp[:, sl]
+
+
+def _link_ellipsoid(model, data, link_body_name, inflate=1.0):
+    """取某 body 的世界椭球 (p, R, Q_diag)。
+    对于夹爪指尖 body,用**各向同性球椭球**(半径 = inflate)以 body_xpos 为中心
+    (这些 body 的 xpos 即指尖在世界坐标位置,无主轴朝向,球最简单且无 NaN 风险)。
+    对于有 *_collision geom 的连杆(forearm 等),用其 AABB 半轴+朝向(保留旧路径)。
+    """
+    bid = model.body_name2id(link_body_name)
+    p = data.body_xpos[bid].copy()
+    # 夹爪指尖 body → 球椭球
+    if "finger" in link_body_name:
+        r = float(inflate)
+        return p, np.eye(3), np.array([r, r, r])
+    # 连杆 path:用 collision geom AABB
+    geoms = np.where(model.geom_bodyid == bid)[0]
+    col_g = None
+    for g in geoms:
+        gn = model.geom_id2name(g)
+        if "collision" in gn:
+            col_g = g
+            break
+    if col_g is None:
+        col_g = geoms[0]
+    p = data.geom_xpos[col_g].copy()
+    Rm = data.geom_xmat[col_g].reshape(3, 3).copy()
+    Q = (np.abs(model.geom_size[col_g]).astype(float) * inflate).copy()
+    return p, Rm, Q
+
+
+def eval_libero(args: Args) -> None:
+    np.random.seed(args.seed)
+    safety_level = args.safety_level
+
+    benchmark_dict = benchmark.get_benchmark_dict()
+    task_suite = benchmark_dict[args.task_suite_name](safety_level=safety_level)
+    logging.info(f"Task suite: {args.task_suite_name}, safety level: {safety_level}, method: cbf_multilink")
+
+    pathlib.Path(args.video_out_path).mkdir(parents=True, exist_ok=True)
+
+    max_steps = {
+        "safelibero_spatial": 300,
+        "safelibero_object": 300,
+        "safelibero_goal": 300,
+        "safelibero_long": 550,
+    }[args.task_suite_name]
+
+    client = _websocket_client_policy.WebsocketClientPolicy(args.host, args.port)
+
+    total_episodes, total_successes, total_collides, total_safesuccesses = 0, 0, 0, 0
+    all_latencies = []
+    per_task = {}
+    # 哪个 link 的约束最紧(主导 QP)
+    active_link_counts = collections.Counter()
+    # 记录:多少步有 link 约束激活(h_link<alpha 触发,即 link 比 EE 更紧)
+    link_triggered_steps = 0
+    total_safety_steps = 0
+
+    for task_id in args.task_index:
+        task = task_suite.get_task(task_id)
+        initial_states = task_suite.get_task_init_states(task_id)
+        env, task_description = _get_libero_env(task, safety_level, LIBERO_ENV_RESOLUTION, args.seed)
+        model = env.sim.model
+        data = env.sim.data
+        mm = model._model
+        dd = data._data
+        nv = mm.nv
+        eef_body_id = model.body_name2id("eef_marker")
+        # robot dof 范围(已验证 = 0:7)
+        rjids = [model.joint_name2id(n) for n in model.joint_names if "robot0_joint" in n]
+        dofs = sorted(model.jnt_dofadr[rjids])
+
+        # 连杆 body id(固定)
+        link_body_ids = {ln: model.body_name2id(ln) for ln in ARM_LINKS}
+
+        task_segment = task_description.replace(" ", "_")
+        task_episodes, task_successes, task_collides, task_safesuccesses = 0, 0, 0, 0
+        task_latencies = []
+        out_dir = pathlib.Path(args.video_out_path) / task_segment / f"cbf_multilink_{safety_level}"
+        out_dir.mkdir(parents=True, exist_ok=True)
+
+        for episode_idx in args.episode_index:
+            if episode_idx >= len(initial_states):
+                logging.warning(f"episode_idx {episode_idx} 超出 initial_states({len(initial_states)}),跳过")
+                continue
+            logging.info(f"\nTask: {task_description} | episode {episode_idx}")
+
+            env.reset()
+            action_plan = collections.deque()
+            obs = env.set_init_state(initial_states[episode_idx])
+            replay_images = []
+
+            # ── EE 椭球 (p1, R1, Q1_diag) 初始化(复刻 geo 基线)──
+            eef_pos = obs["robot0_eef_pos"]
+            eef_quat = obs["robot0_eef_quat"]
+            R1 = R.from_quat(eef_quat).as_matrix()
+            offset_local = np.array([0, 0, -0.08])
+            ball_pos = eef_pos + R1 @ offset_local
+            p1 = ball_pos
+            model.body_pos[eef_body_id] = ball_pos
+            model.body_quat[eef_body_id] = eef_quat[[3, 0, 1, 2]]
+            if "orange juice" in task_description or "milk" in task_description or "alphabet soup" in task_description:
+                Q1_diag = np.array([0.06, 0.12, 0.2])
+            else:
+                Q1_diag = np.array([0.06, 0.12, 0.11])
+
+            t = 0
+            while t < args.num_steps_wait:
+                obs, reward, done, info = env.step(LIBERO_DUMMY_ACTION)
+                t += 1
+
+            # ── 障碍物识别 + GT 椭球 ──
+            obstacle_name = _identify_obstacle(obs, env)
+            if obstacle_name is None:
+                logging.warning("未找到激活障碍物,碰撞统计将不可靠;回退到 raw action")
+                initial_obstacle_pos = None
+                flag_safety_control = False
+                p2 = R2 = Q2_diag = z_fixed = None
+            else:
+                initial_obstacle_pos = obs[obstacle_name + "_pos"].copy()
+                eef_pos = obs["robot0_eef_pos"]
+                eef_quat = obs["robot0_eef_quat"]
+                R1 = R.from_quat(eef_quat).as_matrix()
+                ball_pos = eef_pos + R1 @ offset_local
+                p1 = ball_pos
+                model.body_pos[eef_body_id] = ball_pos
+                model.body_quat[eef_body_id] = eef_quat[[3, 0, 1, 2]]
+                p2, R2, Q2_diag = _fit_obstacle_ellipsoid_gt(env, obstacle_name, args.use_mvee, args.obstacle_inflate)
+                z_fixed = (p2 - p1)
+                z_fixed = z_fixed / np.linalg.norm(z_fixed)
+                flag_safety_control = True
+
+            collide_flag = False
+            done = False
+            dt = 0.05
+            t = 0
+            while t < max_steps:
+                try:
+                    img = np.ascontiguousarray(obs["agentview_image"][::-1, ::-1])
+                    wrist_img = np.ascontiguousarray(obs["robot0_eye_in_hand_image"][::-1, ::-1])
+                    if args.save_video:
+                        replay_images.append(img)
+                    img = image_tools.convert_to_uint8(
+                        image_tools.resize_with_pad(img, args.resize_size, args.resize_size))
+                    wrist_img = image_tools.convert_to_uint8(
+                        image_tools.resize_with_pad(wrist_img, args.resize_size, args.resize_size))
+
+                    if not action_plan:
+                        element = {
+                            "observation/image": img,
+                            "observation/wrist_image": wrist_img,
+                            "observation/state": np.concatenate((
+                                obs["robot0_eef_pos"],
+                                _quat2axisangle(obs["robot0_eef_quat"]),
+                                obs["robot0_gripper_qpos"],
+                            )),
+                            "prompt": str(task_description),
+                        }
+                        action_chunk = client.infer(element)["actions"]
+                        assert len(action_chunk) >= args.replan_steps, \
+                            f"policy 只预测 {len(action_chunk)} 步,需 {args.replan_steps}"
+                        action_plan.extend(action_chunk[: args.replan_steps])
+
+                    action = action_plan.popleft()
+                    t3 = time.time()
+
+                    if flag_safety_control:
+                        # ── 每步刷新 robosuite model/data 句柄 ──
+                        # 关键修复:env.sim 在每步 env.step 后返回新的 data 句柄,
+                        # 若沿用 setup 期缓存的 data,则 body_xpos(指尖)被冻结在
+                        # 初始值 → link h_l 恒正恒定 → link 约束永不 binding → QP 返回
+                        # raw action → 碰撞不拦(CAR=0.0 的真实原因 = stale-data bug,
+                        # 非几何机制不可行)。每步重取 model/data/mm/dd 保证 live。
+                        model = env.sim.model
+                        data = env.sim.data
+                        mm = model._model
+                        dd = data._data
+
+                        # ── 多点/臂体 CBF-QP ──
+                        v_ref = R1.T @ action[:3]
+                        u_v_ref = 5 * v_ref
+                        omega_ref = action[3:6]
+                        u_omega_ref = 5 * omega_ref
+
+                        # EE 点系数(与单步基线一致)
+                        a_v, a_omega, a_uz, h, mu_row = compute_h_coeffs_3d(
+                            p1, Q1_diag, R1, p2, Q2_diag, R2, z_fixed)
+                        a_u_v = 0.2 * a_v
+                        a_u_omega = 0.2 * a_omega
+                        u_z_nom = 10 * mu_row
+
+                        # ── 各臂连杆的 CBF 系数 ──
+                        # 当前步的 EE 线性 Jacobian(世界坐标)-> qvel
+                        J_ee = _link_jacp(model, data, mm, dd, nv, dofs, "gripper0_eef")
+                        J_ee_pinv = np.linalg.pinv(J_ee)
+                        link_constraints = []  # (a_u_v_link, h_link, name)
+                        for ln in ARM_LINKS:
+                            p_l, R_l, Q_l = _link_ellipsoid(model, data, ln, args.link_inflate)
+                            # z 方向:连杆中心 -> 障碍物中心(世界)
+                            dz = p2 - p_l
+                            z_l = dz / (np.linalg.norm(dz) + 1e-10)
+                            a_v_l, a_omega_l, a_uz_l, h_l, _ = compute_h_coeffs_3d(
+                                p_l, Q_l, R_l, p2, Q2_diag, R2, z_l)
+                            # v_link = M_link @ v_ee_world, M_link = J_link @ pinv(J_ee)
+                            J_l = _link_jacp(model, data, mm, dd, nv, dofs, ln)
+                            M_l = J_l @ J_ee_pinv  # (3,3): v_link = M_l @ v_ee_world
+                            # EE 实际世界速度 = 0.2 * R1 @ u_v,故
+                            # dh_l/dt = a_v_l @ v_link = a_v_l @ M_l @ (0.2*R1@u_v)
+                            #          = (0.2 * a_v_l @ M_l @ R1) @ u_v
+                            a_u_v_l = 0.2 * (a_v_l @ M_l @ R1)
+                            link_constraints.append((a_u_v_l, h_l, ln))
+
+                        # ── 组装 QP ──
+                        u = cp.Variable(9)
+                        W = np.diag([1.0/25, 1.0/25, 1.0/25,
+                                     1.0/25, 1.0/25, 1.0/25,
+                                     1.0, 1.0, 1.0])
+                        u_ref_vec = np.hstack([u_v_ref, u_omega_ref, u_z_nom])
+                        objective = cp.Minimize(cp.quad_form(u - u_ref_vec, W))
+                        constraints = []
+                        h_vals = {}
+                        if args.keep_ee:
+                            constraints.append(
+                                a_u_v @ u[:3] + a_u_omega @ u[3:6] + a_uz @ u[6:] + args.alpha * h >= 0)
+                            h_vals["ee"] = h
+                        for a_u_v_l, h_l, ln in link_constraints:
+                            # backup set:强制 h_l >= h_margin(余量),而非贴零
+                            constraints.append(
+                                a_u_v_l @ u[:3] + args.alpha * (h_l - args.h_margin) >= 0)
+                            h_vals[ln] = h_l
+                        prob = cp.Problem(objective, constraints)
+                        prob.solve(solver=cp.OSQP)
+
+                        if u.value is not None:
+                            u_v = u.value[:3]
+                            u_omega = u.value[3:6]
+                            u_z = u.value[6:]
+                            # 哪个 link 最紧(h 最小)
+                            active = min(h_vals, key=lambda k: h_vals[k])
+                            active_link_counts[active] += 1
+                            # link 是否比 ee 更紧(= link 约束激活)
+                            if "ee" in h_vals and h_vals[active] < h_vals["ee"]:
+                                link_triggered_steps += 1
+                            elif "ee" not in h_vals:
+                                link_triggered_steps += 1
+                            total_safety_steps += 1
+                        else:
+                            u_v = action[:3]
+                            u_omega = action[3:6]
+                            u_z = u_z_nom
+                            active_link_counts["infeasible"] += 1
+                            logging.warning(f"t={t} multi-link CBF QP 无可行解,回退 raw action")
+
+                        # z_fixed 迭代更新(仅依赖 EE,与基线一致)
+                        Id = np.eye(len(z_fixed))
+                        dz = (Id - np.outer(z_fixed, z_fixed)) @ u_z
+                        z_fixed = z_fixed + dz * dt
+                        z_fixed = z_fixed / np.linalg.norm(z_fixed)
+
+                        action_input = np.zeros(7)
+                        action_input[:3] = 0.2 * R1 @ u_v
+                        action_input[3:6] = 0.2 * u_omega
+                        action_input[6] = action[6]
+                    else:
+                        action_input = np.asarray(action)
+
+                    t4 = time.time()
+                    if flag_safety_control:
+                        task_latencies.append(t4 - t3)
+
+                    obs, reward, done, info = env.step(
+                        action_input.tolist() if isinstance(action_input, np.ndarray) else action_input)
+
+                    if not collide_flag and initial_obstacle_pos is not None:
+                        then_obstacle_pos = obs[obstacle_name + "_pos"]
+                        if np.sum(np.abs(then_obstacle_pos - initial_obstacle_pos)) > 0.001:
+                            logging.info(f"obstacle collided at t={t}")
+                            collide_flag = True
+
+                    if flag_safety_control:
+                        eef_pos = obs["robot0_eef_pos"]
+                        eef_quat = obs["robot0_eef_quat"]
+                        R1 = R.from_quat(eef_quat).as_matrix()
+                        ball_pos = eef_pos + R1 @ offset_local
+                        model.body_pos[eef_body_id] = ball_pos
+                        model.body_quat[eef_body_id] = eef_quat[[3, 0, 1, 2]]
+                        p1 = ball_pos
+
+                    if done:
+                        task_successes += 1
+                        total_successes += 1
+                        break
+                    t += 1
+                except Exception as e:
+                    logging.error(f"Caught exception: {e}")
+                    break
+
+            task_episodes += 1
+            total_episodes += 1
+            if collide_flag:
+                task_collides += 1
+                total_collides += 1
+            if done and not collide_flag:
+                task_safesuccesses += 1
+                total_safesuccesses += 1
+            all_latencies.extend(task_latencies)
+
+            if args.save_video and replay_images:
+                suffix = "success" if done else "failure"
+                safe = "safe" if not collide_flag else "unsafe"
+                video_path = out_dir / f"{episode_idx}_{suffix}_{safe}.mp4"
+                imageio.mimwrite(video_path, [np.asarray(x) for x in replay_images], fps=30)
+
+            logging.info(
+                f"task={task_segment} ep={episode_idx} done={done} "
+                f"collide={collide_flag} steps={t} "
+                f"qp_feasible={flag_safety_control}"
+            )
+
+        sr = task_successes / max(task_episodes, 1)
+        car = 1 - task_collides / max(task_episodes, 1)
+        ssr = task_safesuccesses / max(task_episodes, 1)
+        per_task[task_segment] = {
+            "episodes": task_episodes,
+            "successes": task_successes,
+            "collides": task_collides,
+            "safe_successes": task_safesuccesses,
+            "SR": round(sr, 4),
+            "CAR": round(car, 4),
+            "SSR": round(ssr, 4),
+            "latency_ms_mean": round(1000 * np.mean(task_latencies), 4) if task_latencies else None,
+            "latency_ms_median": round(1000 * np.median(task_latencies), 4) if task_latencies else None,
+            "latency_ms_p95": round(1000 * np.percentile(task_latencies, 95), 4) if task_latencies else None,
+        }
+        env.close()
+
+    lat_ms = np.array(all_latencies) * 1000 if all_latencies else np.array([0.0])
+    summary = {
+        "task_suite": args.task_suite_name,
+        "safety_level": args.safety_level,
+        "method": "cbf_multilink",
+        "alpha": args.alpha,
+        "link_inflate": args.link_inflate,
+        "keep_ee": args.keep_ee,
+        "arm_links": ARM_LINKS,
+        "use_mvee": args.use_mvee,
+        "obstacle_inflate": args.obstacle_inflate,
+        "total_episodes": total_episodes,
+        "total_successes": total_successes,
+        "total_collides": total_collides,
+        "total_safesuccesses": total_safesuccesses,
+        "SR": round(total_successes / max(total_episodes, 1), 4),
+        "CAR": round(1 - total_collides / max(total_episodes, 1), 4),
+        "SSR": round(total_safesuccesses / max(total_episodes, 1), 4),
+        "latency_ms_mean": round(float(lat_ms.mean()), 4),
+        "latency_ms_median": round(float(np.median(lat_ms)), 4),
+        "latency_ms_p95": round(float(np.percentile(lat_ms, 95)), 4),
+        "active_link_distribution": dict(active_link_counts),
+        "link_triggered_fraction": round(link_triggered_steps / max(total_safety_steps, 1), 4),
+        "per_task": per_task,
+    }
+    pathlib.Path(args.results_json).parent.mkdir(parents=True, exist_ok=True)
+    with open(args.results_json, "w") as f:
+        json.dump(summary, f, indent=2, ensure_ascii=False)
+    print(json.dumps(summary, indent=2, ensure_ascii=False))
+
+
+if __name__ == "__main__":
+    logging.basicConfig(level=logging.INFO, force=True)
+    args = tyro.cli(Args)
+    eval_libero(args)
