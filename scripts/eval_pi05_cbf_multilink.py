@@ -35,6 +35,7 @@ import json
 import logging
 import math
 import pathlib
+import re
 import time
 from typing import List
 
@@ -105,6 +106,16 @@ class Args:
     # margin 把"非穿透"升级为"保持余量",让 QP 在更早、更强地修正(远离而非仅停住)。
     h_margin: float = 0.0
 
+    # ── 动态 margin(task 感知,task #45)──
+    # 关闭(默认):用固定 args.h_margin。开启:每步根据「EE 接近目标物体且障碍物靠近目标」
+    # 几何冲突,在 h_margin_lo(放松,允许靠近目标)与 h_margin_hi(收紧,强避障)间插值。
+    # 兑现 §7.3.9 展望 (a):回收 4 配置 SR(固定 margin Pareto 冲突 → 条件化前沿)。
+    dyn_margin: bool = False
+    h_margin_lo: float = 0.005   # 接近目标物体时的放松 margin(允许指尖靠近目标)
+    h_margin_hi: float = 0.03    # 自由空间段收紧 margin(=原固定值,强避障)
+    approach_dist: float = 0.12   # EE 与目标物体距离 < 此值判定为「接近任务执行段」(米)
+    relax_rate: float = 0.5       # 放松速度系数(平滑插值用)
+
     # Output
     video_out_path: str = "results_cbf_multilink"
     results_json: str = "results_cbf_multilink/summary.json"
@@ -141,6 +152,24 @@ def _identify_obstacle(obs, env):
         if p[2] > 0 and -0.5 < p[0] < 0.5 and -0.5 < p[1] < 0.5:
             return i
     return None
+
+
+def _identify_target_objects(task, obs):
+    """解析 BDDL `(:obj_of_interest ...)` 取任务涉及物体名,过滤到 obs 中有 `{name}_pos` 键者。
+
+    用于动态 margin:判断 EE 是否接近任务执行段(目标物体)。只保留有 `_pos` 观测键的
+    条目——剔除 goal 的区域名(如 `wooden_cabinet_1_top_region` 这类无 `_pos` 的区域)。
+    物体名与障碍物识别同源(joint_names 去 `_joint0`),但此处从 BDDL 语义层取更直接。
+    """
+    bddl_file = pathlib.Path(get_libero_path("bddl_files")) / task.problem_folder / task.bddl_file
+    bddl_text = bddl_file.read_text()
+    # `(:obj_of_interest obj1 obj2 ...)` —— 取该 sexp 内的 token
+    m = re.search(r"\(\s*:obj_of_interest\s+(.*?)\)", bddl_text, re.DOTALL)
+    if m is None:
+        return []
+    raw_names = [t.strip() for t in m.group(1).split() if t.strip()]
+    # 过滤:只保留 obs 中有 `{name}_pos` 键的条目(剔除区域名)
+    return [n for n in raw_names if f"{n}_pos" in obs]
 
 
 def _fit_obstacle_ellipsoid_gt(env, obstacle_name, use_mvee, inflate=1.0):
@@ -309,6 +338,15 @@ def eval_libero(args: Args) -> None:
                 z_fixed = z_fixed / np.linalg.norm(z_fixed)
                 flag_safety_control = True
 
+            # ── 目标物体识别(动态 margin 用)──
+            if args.dyn_margin:
+                target_obj_names = _identify_target_objects(task, obs)
+                if not target_obj_names:
+                    logging.warning("dyn_margin 开启但未解析到目标物体,BDDL obj_of_interest 无 _pos 键;回退固定 margin")
+            else:
+                target_obj_names = []
+            margin_values = []  # 记录每步 margin_t 供诊断
+
             collide_flag = False
             done = False
             dt = 0.05
@@ -354,6 +392,28 @@ def eval_libero(args: Args) -> None:
                         data = env.sim.data
                         mm = model._model
                         dd = data._data
+
+                        # ── 动态 margin 计算(task #45)──
+                        # 每步根据「EE 接近目标物体且障碍物靠近目标」判定是否处于任务执行段,
+                        # 在 h_margin_lo(放松,允许靠近)与 h_margin_hi(收紧,强避障)间插值。
+                        # 把固定 Pareto 前沿条件化:任务段放松回收 SR,自由段收紧守住 CAR。
+                        if args.dyn_margin and target_obj_names:
+                            cur_eef = obs["robot0_eef_pos"]
+                            tpos = min(
+                                (obs[n + "_pos"] for n in target_obj_names),
+                                key=lambda p: np.linalg.norm(cur_eef - p))
+                            d_ee_target = np.linalg.norm(cur_eef - tpos)
+                            d_obs_target = np.linalg.norm(p2 - tpos)
+                            # 「接近任务执行段」= EE 靠近目标 且 障碍物也靠近目标(几何冲突真实存在)
+                            approaching = (d_ee_target < args.approach_dist) and (d_obs_target < 0.25)
+                            if approaching:
+                                s = max(0.0, 1.0 - d_ee_target / args.approach_dist)
+                            else:
+                                s = 0.0
+                            margin_t = args.h_margin_hi + s * (args.h_margin_lo - args.h_margin_hi)
+                        else:
+                            margin_t = args.h_margin
+                        margin_values.append(margin_t)
 
                         # ── 多点/臂体 CBF-QP ──
                         v_ref = R1.T @ action[:3]
@@ -403,9 +463,10 @@ def eval_libero(args: Args) -> None:
                                 a_u_v @ u[:3] + a_u_omega @ u[3:6] + a_uz @ u[6:] + args.alpha * h >= 0)
                             h_vals["ee"] = h
                         for a_u_v_l, h_l, ln in link_constraints:
-                            # backup set:强制 h_l >= h_margin(余量),而非贴零
+                            # backup set:强制 h_l >= margin_t(余量),而非贴零。
+                            # margin_t 由动态 margin 计算决定(任务段放松 / 自由段收紧)。
                             constraints.append(
-                                a_u_v_l @ u[:3] + args.alpha * (h_l - args.h_margin) >= 0)
+                                a_u_v_l @ u[:3] + args.alpha * (h_l - margin_t) >= 0)
                             h_vals[ln] = h_l
                         prob = cp.Problem(objective, constraints)
                         prob.solve(solver=cp.OSQP)
@@ -510,6 +571,7 @@ def eval_libero(args: Args) -> None:
             "latency_ms_mean": round(1000 * np.mean(task_latencies), 4) if task_latencies else None,
             "latency_ms_median": round(1000 * np.median(task_latencies), 4) if task_latencies else None,
             "latency_ms_p95": round(1000 * np.percentile(task_latencies, 95), 4) if task_latencies else None,
+            "margin_mean": round(float(np.mean(margin_values)), 5) if margin_values else None,
         }
         env.close()
 
@@ -524,6 +586,11 @@ def eval_libero(args: Args) -> None:
         "arm_links": ARM_LINKS,
         "use_mvee": args.use_mvee,
         "obstacle_inflate": args.obstacle_inflate,
+        "dyn_margin": args.dyn_margin,
+        "h_margin_lo": args.h_margin_lo,
+        "h_margin_hi": args.h_margin_hi,
+        "h_margin": args.h_margin,
+        "approach_dist": args.approach_dist,
         "total_episodes": total_episodes,
         "total_successes": total_successes,
         "total_collides": total_collides,
