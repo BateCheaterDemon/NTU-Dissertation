@@ -1,0 +1,60 @@
+{
+  "task_suite": "safelibero_long",
+  "safety_level": "I",
+  "method": "cbf_multilink",
+  "alpha": 25.0,
+  "link_inflate": 0.06,
+  "keep_ee": true,
+  "arm_links": [
+    "gripper0_finger_joint1_tip",
+    "gripper0_finger_joint2_tip",
+    "gripper0_rightfinger",
+    "gripper0_leftfinger"
+  ],
+  "use_mvee": false,
+  "obstacle_inflate": 1.0,
+  "dyn_margin": false,
+  "h_margin_lo": 0.005,
+  "h_margin_hi": 0.03,
+  "h_margin": 0.03,
+  "approach_dist": 0.12,
+  "obj_ellipsoid": true,
+  "obj_inflate": 1.0,
+  "grasp_qpos_thresh": 0.015,
+  "grasp_dist": 0.13,
+  "obj_extent_cap": 0.0,
+  "total_episodes": 8,
+  "total_successes": 8,
+  "total_collides": 2,
+  "total_safesuccesses": 6,
+  "SR": 1.0,
+  "CAR": 0.75,
+  "SSR": 0.75,
+  "latency_ms_mean": 13.6582,
+  "latency_ms_median": 13.6425,
+  "latency_ms_p95": 14.5674,
+  "active_link_distribution": {
+    "gripper0_finger_joint1_tip": 466,
+    "gripper0_finger_joint2_tip": 882,
+    "held_obj": 520,
+    "ee": 819
+  },
+  "link_triggered_fraction": 0.6952,
+  "per_task": {
+    "put_the_white_mug_on_the_left_plate_and_put_the_yellow_and_white_mug_on_the_right_plate": {
+      "episodes": 8,
+      "successes": 8,
+      "collides": 2,
+      "safe_successes": 6,
+      "SR": 1.0,
+      "CAR": 0.75,
+      "SSR": 0.75,
+      "latency_ms_mean": 13.5595,
+      "latency_ms_median": 13.5324,
+      "latency_ms_p95": 14.4729,
+      "margin_mean": 0.03,
+      "held_obj_steps": 44,
+      "held_obj_active_steps": 40
+    }
+  }
+}

@@ -1,0 +1,62 @@
+{
+  "task_suite": "safelibero_spatial",
+  "safety_level": "I",
+  "method": "cbf_multilink",
+  "alpha": 25.0,
+  "link_inflate": 0.06,
+  "keep_ee": true,
+  "arm_links": [
+    "gripper0_finger_joint1_tip",
+    "gripper0_finger_joint2_tip",
+    "gripper0_rightfinger",
+    "gripper0_leftfinger"
+  ],
+  "use_mvee": false,
+  "obstacle_inflate": 1.0,
+  "dyn_margin": false,
+  "h_margin_lo": 0.005,
+  "h_margin_hi": 0.03,
+  "h_margin": 0.03,
+  "approach_dist": 0.12,
+  "obj_ellipsoid": true,
+  "obj_inflate": 1.0,
+  "grasp_qpos_thresh": 0.015,
+  "grasp_dist": 0.13,
+  "obj_extent_cap": 0.0,
+  "total_episodes": 8,
+  "total_successes": 3,
+  "total_collides": 4,
+  "total_safesuccesses": 3,
+  "SR": 0.375,
+  "CAR": 0.5,
+  "SSR": 0.375,
+  "latency_ms_mean": 13.3949,
+  "latency_ms_median": 13.0842,
+  "latency_ms_p95": 14.3318,
+  "active_link_distribution": {
+    "ee": 341,
+    "gripper0_leftfinger": 7,
+    "gripper0_finger_joint1_tip": 540,
+    "gripper0_finger_joint2_tip": 521,
+    "gripper0_rightfinger": 318,
+    "held_obj": 164
+  },
+  "link_triggered_fraction": 0.8197,
+  "per_task": {
+    "pick_up_the_black_bowl_on_the_wooden_cabinet_and_place_it_on_the_plate": {
+      "episodes": 8,
+      "successes": 3,
+      "collides": 4,
+      "safe_successes": 3,
+      "SR": 0.375,
+      "CAR": 0.5,
+      "SSR": 0.375,
+      "latency_ms_mean": 13.3668,
+      "latency_ms_median": 13.0999,
+      "latency_ms_p95": 14.323,
+      "margin_mean": 0.03,
+      "held_obj_steps": 0,
+      "held_obj_active_steps": 0
+    }
+  }
+}
