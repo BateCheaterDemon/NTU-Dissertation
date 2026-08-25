@@ -1,0 +1,59 @@
+{
+  "task_suite": "safelibero_long",
+  "safety_level": "I",
+  "method": "cbf_multilink",
+  "alpha": 25.0,
+  "link_inflate": 0.06,
+  "keep_ee": true,
+  "arm_links": [
+    "gripper0_finger_joint1_tip",
+    "gripper0_finger_joint2_tip",
+    "gripper0_rightfinger",
+    "gripper0_leftfinger"
+  ],
+  "use_mvee": false,
+  "obstacle_inflate": 1.0,
+  "dyn_margin": false,
+  "h_margin_lo": 0.005,
+  "h_margin_hi": 0.03,
+  "h_margin": 0.03,
+  "approach_dist": 0.12,
+  "obj_ellipsoid": true,
+  "obj_inflate": 1.0,
+  "grasp_qpos_thresh": 0.015,
+  "grasp_dist": 0.13,
+  "total_episodes": 8,
+  "total_successes": 5,
+  "total_collides": 4,
+  "total_safesuccesses": 2,
+  "SR": 0.625,
+  "CAR": 0.5,
+  "SSR": 0.25,
+  "latency_ms_mean": 13.3763,
+  "latency_ms_median": 13.1731,
+  "latency_ms_p95": 14.3178,
+  "active_link_distribution": {
+    "gripper0_finger_joint1_tip": 1215,
+    "gripper0_finger_joint2_tip": 602,
+    "held_obj": 755,
+    "ee": 493
+  },
+  "link_triggered_fraction": 0.8392,
+  "per_task": {
+    "put_the_white_mug_on_the_plate_and_put_the_chocolate_pudding_to_the_right_of_the_plate": {
+      "episodes": 8,
+      "successes": 5,
+      "collides": 4,
+      "safe_successes": 2,
+      "SR": 0.625,
+      "CAR": 0.5,
+      "SSR": 0.25,
+      "latency_ms_mean": 13.3912,
+      "latency_ms_median": 13.2077,
+      "latency_ms_p95": 14.4182,
+      "margin_mean": 0.03,
+      "held_obj_steps": 143,
+      "held_obj_active_steps": 57
+    }
+  }
+}
