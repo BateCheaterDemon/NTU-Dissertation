@@ -116,6 +116,25 @@ class Args:
     approach_dist: float = 0.12   # EE 与目标物体距离 < 此值判定为「接近任务执行段」(米)
     relax_rate: float = 0.5       # 放松速度系数(平滑插值用)
 
+    # ── 被夹持物体椭球(task #46)──
+    # 诊断链(task#45 否证过程涌现):(1) QP 全程 infeasible=0,h_l≥margin 始终成立
+    # → 碰撞不是 QP 权威不足;(2) 碰撞时刻最近的非障碍物 body = **被夹持的目标物体**
+    # (porcelain_mug_1_main 3/4、akita_black_bowl_1_main 1/4,dist 0.110-0.127m),
+    # 不是 CBF 覆盖的 4 个 fingertip;(3) 6ep 中 4/6 次碰撞时 gripper 已闭合(qpos≈±0.003)
+    # 且物体贴近 EE(0.085-0.100m)。→ 根因 = **覆盖盲区**:机器人夹着 mug 去撞障碍物,
+    # QP 忠实护住了指尖但 mug 本身没有任何椭球。本开关把被夹物体纳入 CBF 覆盖体集,
+    # 与 Route D 第一步(补指尖盲区)同源同法,且**不动 margin**(不重蹈 task#45 Pareto 横移)。
+    obj_ellipsoid: bool = False      # 关闭(默认)= 纯 Route D 基线;开启则夹持时加物体约束
+    obj_inflate: float = 1.0         # 物体包围球半径膨胀系数
+    grasp_qpos_thresh: float = 0.015  # gripper_qpos 闭合阈值(闭合≈0.003,张开≈0.040,干净分离)
+    grasp_dist: float = 0.13         # 物体距 EE 阈值,确认「确实夹在手上」(夹持 0.085-0.10,抓取前 ≥0.15)
+    # 各轴半长上限(米,0=关闭)。实测(task#46 首轮)物体椭球呈**尺寸依赖分化**:
+    # mug 半长 [0.056,0.083,0.133] → 正面(long_I task3 SR 0.82/CAR 0.78/SSR 0.72);
+    # basket 半长 [0.080,0.140,0.158] → 负面(过度排斥挡住搬运路径,两个 basket task SR=0)。
+    # 加上限把大物体(basket)的排斥区削到与 mug 同量级,保留小物体保护。cap=0.10 时:
+    # basket → [0.080,0.100,0.100](大幅缩小),mug → [0.056,0.083,0.100](仅削手柄轴)。
+    obj_extent_cap: float = 0.0
+
     # Output
     video_out_path: str = "results_cbf_multilink"
     results_json: str = "results_cbf_multilink/summary.json"
@@ -236,6 +255,28 @@ def _link_ellipsoid(model, data, link_body_name, inflate=1.0):
     return p, Rm, Q
 
 
+def _object_bounding_extent(model, data, body_name):
+    """被夹物体各向异性 AABB 半轴(世界坐标轴对齐):扫该 body 所有 geom,对每轴取
+    max(|geom_xpos - body_xpos| + |geom_size|)。返回 Q_diag(3,)各轴半长。
+
+    用各向异性椭球(而非各向同性球)避免 mug 手柄的竖向延伸(z=0.133)把横向也撑大——
+    mug 各轴 0.050/0.083/0.133,各向同性球 r=0.133 严重过度排斥、挡住任务路径(实测 SR 0.0)。
+    轴对齐近似:物体被夹时姿态会旋转,但各轴半长仍远比各向同性球精确;每步用 obs quat
+    旋转椭球(见主循环)进一步贴合。物体随 EE 平动(M_obj=I),与 fingertip 球椭球同源。
+    """
+    bid = model.body_name2id(body_name)
+    body_pos = data.body_xpos[bid].copy()
+    geoms = np.where(model.geom_bodyid == bid)[0]
+    ax = []
+    for g in geoms:
+        c = data.geom_xpos[g] - body_pos
+        s = np.abs(model.geom_size[g]).astype(float)
+        ax.append([abs(c[i]) + s[i] for i in range(3)])
+    ax = np.array(ax).max(axis=0)
+    ax = np.maximum(ax, 0.025)  # 各轴下限 2.5cm,防退化
+    return ax
+
+
 def eval_libero(args: Args) -> None:
     np.random.seed(args.seed)
     safety_level = args.safety_level
@@ -338,14 +379,31 @@ def eval_libero(args: Args) -> None:
                 z_fixed = z_fixed / np.linalg.norm(z_fixed)
                 flag_safety_control = True
 
-            # ── 目标物体识别(动态 margin 用)──
-            if args.dyn_margin:
+            # ── 目标物体识别(动态 margin / 物体椭球共用)──
+            if args.dyn_margin or args.obj_ellipsoid:
                 target_obj_names = _identify_target_objects(task, obs)
                 if not target_obj_names:
-                    logging.warning("dyn_margin 开启但未解析到目标物体,BDDL obj_of_interest 无 _pos 键;回退固定 margin")
+                    logging.warning("dyn_margin/obj_ellipsoid 开启但未解析到目标物体,BDDL obj_of_interest 无 _pos 键;回退固定 margin/不加物体约束")
             else:
                 target_obj_names = []
             margin_values = []  # 记录每步 margin_t 供诊断
+
+            # ── 被夹持物体椭球半径(task #46)──
+            # 形状固定,每 episode 算一次。body 名带 _main 后缀(obs 键不带)。
+            obj_extent = {}   # {name: Q_diag(3,)}各轴半长(世界轴对齐)
+            if args.obj_ellipsoid and target_obj_names:
+                for n in target_obj_names:
+                    body_name = n + "_main"
+                    try:
+                        obj_extent[n] = _object_bounding_extent(model, data, body_name)
+                        if args.obj_extent_cap > 0:
+                            obj_extent[n] = np.minimum(obj_extent[n], args.obj_extent_cap)
+                        logging.info(f"obj_ellipsoid 物体 {body_name} 各轴半长={obj_extent[n].tolist()}")
+                    except Exception as e:
+                        logging.warning(f"obj_ellipsoid 物体 {body_name} 半轴拟合失败: {e}")
+            # 诊断:物体椭球是否真的在发挥作用(防 stale-data 类假象,参照 task#41 link_trig 教训)
+            held_obj_steps = 0          # 启用物体约束的步数(gripped 门控通过)
+            held_obj_active_steps = 0   # 物体约束成为最紧那个的步数
 
             collide_flag = False
             done = False
@@ -449,6 +507,40 @@ def eval_libero(args: Args) -> None:
                             a_u_v_l = 0.2 * (a_v_l @ M_l @ R1)
                             link_constraints.append((a_u_v_l, h_l, ln))
 
+                        # ── 被夹持物体椭球约束(task #46)──
+                        # 夹持门控:只在 gripper 闭合且物体贴近 EE 时启用。
+                        # 抓取前物体在桌面,若给它加椭球会挡住机器人去抓它(EE 接近物体
+                        # 被物体自己的椭球排斥)→ 必须门控。被夹物体随 EE 平动(M_obj=I),
+                        # 与 fingertip 球椭球同源:dh_obj/dt = a_v_obj @ v_ee_world =
+                        # (0.2 * a_v_obj @ R1) @ u_v,直接复用同一约束通道 + 同一 margin_t。
+                        held_obj = None
+                        if args.obj_ellipsoid and target_obj_names and obj_extent:
+                            gq = obs["robot0_gripper_qpos"]
+                            if abs(gq[0]) < args.grasp_qpos_thresh:  # 夹爪闭合
+                                cur_eef = obs["robot0_eef_pos"]
+                                cand = min(
+                                    obj_extent.keys(),
+                                    key=lambda n: np.linalg.norm(cur_eef - obs[n + "_pos"]))
+                                if np.linalg.norm(cur_eef - obs[cand + "_pos"]) < args.grasp_dist:
+                                    held_obj = cand
+                        if held_obj is not None:
+                            p_o = obs[held_obj + "_pos"]
+                            Q_o = obj_extent[held_obj] * args.obj_inflate  # 各轴半长
+                            # 每步读物体真实姿态做 OBB(R_obj),贴合被夹物体的旋转
+                            qkey = held_obj + "_quat"
+                            if qkey in obs:
+                                R_o = R.from_quat(obs[qkey]).as_matrix()
+                            else:
+                                R_o = np.eye(3)
+                            dz_o = p2 - p_o
+                            z_o = dz_o / (np.linalg.norm(dz_o) + 1e-10)
+                            a_v_o, _, _, h_o, _ = compute_h_coeffs_3d(
+                                p_o, Q_o, R_o, p2, Q2_diag, R2, z_o)
+                            # M_obj = I:v_obj ≈ v_ee_world = 0.2*R1@u_v(被夹物体随 EE 平动)
+                            a_u_v_o = 0.2 * (a_v_o @ R1)
+                            link_constraints.append((a_u_v_o, h_o, "held_obj"))
+                            held_obj_steps += 1
+
                         # ── 组装 QP ──
                         u = cp.Variable(9)
                         W = np.diag([1.0/25, 1.0/25, 1.0/25,
@@ -483,6 +575,9 @@ def eval_libero(args: Args) -> None:
                                 link_triggered_steps += 1
                             elif "ee" not in h_vals:
                                 link_triggered_steps += 1
+                            # task#46:物体约束是否成为最紧(机制生效证据)
+                            if held_obj is not None and active == "held_obj":
+                                held_obj_active_steps += 1
                             total_safety_steps += 1
                         else:
                             u_v = action[:3]
@@ -572,6 +667,8 @@ def eval_libero(args: Args) -> None:
             "latency_ms_median": round(1000 * np.median(task_latencies), 4) if task_latencies else None,
             "latency_ms_p95": round(1000 * np.percentile(task_latencies, 95), 4) if task_latencies else None,
             "margin_mean": round(float(np.mean(margin_values)), 5) if margin_values else None,
+            "held_obj_steps": held_obj_steps,
+            "held_obj_active_steps": held_obj_active_steps,
         }
         env.close()
 
@@ -591,6 +688,11 @@ def eval_libero(args: Args) -> None:
         "h_margin_hi": args.h_margin_hi,
         "h_margin": args.h_margin,
         "approach_dist": args.approach_dist,
+        "obj_ellipsoid": args.obj_ellipsoid,
+        "obj_inflate": args.obj_inflate,
+        "grasp_qpos_thresh": args.grasp_qpos_thresh,
+        "grasp_dist": args.grasp_dist,
+        "obj_extent_cap": args.obj_extent_cap,
         "total_episodes": total_episodes,
         "total_successes": total_successes,
         "total_collides": total_collides,
