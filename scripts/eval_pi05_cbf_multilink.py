@@ -134,6 +134,18 @@ class Args:
     # 加上限把大物体(basket)的排斥区削到与 mug 同量级,保留小物体保护。cap=0.10 时:
     # basket → [0.080,0.100,0.100](大幅缩小),mug → [0.056,0.083,0.100](仅削手柄轴)。
     obj_extent_cap: float = 0.0
+    # ── task#47:趋近锥门控(attack basket 过度排斥的**机制性**修复,非 tuning)──
+    # task#46 定论:cap=0.10 把 basket 半长削到与 mug 同量级仍未救回(SR 仍 0,全线超时),
+    # 证明过度排斥**不是尺寸大小问题**,而是**约束方向性问题**:当前物体椭球是
+    # **无条件全方向排斥**——只要物体靠近障碍物就推开,不区分「正朝障碍物撞过去」
+    # 与「只是从旁经过/绕行」。basket 任务需要把物体搬到 basket 附近放下,路径必然
+    # 从障碍物旁经过,全向椭球把这条**合法通行路径**也一并封死 → 超时。
+    # 修复:只在物体**正朝**障碍物运动(趋近)时施加约束,经过/远离时不施加。
+    # 判据 = 物体指向障碍物的方向 z_o 与当前 EE 速度方向的夹角余弦 > cos_thresh。
+    # 这是几何**覆盖机制**的细化(与 Route D 补盲区、task#46 补被夹物体同族),
+    # 不改 margin、不改尺寸,故不属 task#45 已否证的 Pareto 横移类调参。
+    obj_approach_gate: bool = False   # 开启趋近锥门控
+    obj_cos_thresh: float = 0.0       # 趋近判据阈值(0=夹角<90°即视为趋近;越大越宽松只挡正面撞)
 
     # Output
     video_out_path: str = "results_cbf_multilink"
@@ -404,6 +416,7 @@ def eval_libero(args: Args) -> None:
             # 诊断:物体椭球是否真的在发挥作用(防 stale-data 类假象,参照 task#41 link_trig 教训)
             held_obj_steps = 0          # 启用物体约束的步数(gripped 门控通过)
             held_obj_active_steps = 0   # 物体约束成为最紧那个的步数
+            held_obj_gated_steps = 0    # task#47:趋近锥门控**通过**的步数(用于测门控放行比例)
 
             collide_flag = False
             done = False
@@ -534,6 +547,24 @@ def eval_libero(args: Args) -> None:
                                 R_o = np.eye(3)
                             dz_o = p2 - p_o
                             z_o = dz_o / (np.linalg.norm(dz_o) + 1e-10)
+                            # ── task#47 趋近锥门控 ──
+                            # z_o 指向「物体 → 障碍物」。策略标称速度 v_ee_world ≈ 0.2*R1@u_v_ref。
+                            # 若两者夹角余弦 ≤ 阈值,说明物体不是朝障碍物撞过去(而是经过/绕行/远离),
+                            # 此时**不施加**物体约束,放行这条合法通行路径 → 解 basket 超时。
+                            gate_pass = True
+                            if args.obj_approach_gate:
+                                v_intent = 0.2 * (R1 @ u_v_ref)
+                                nv_intent = np.linalg.norm(v_intent)
+                                if nv_intent < 1e-9:
+                                    gate_pass = False   # 无移动意图,不必排斥
+                                else:
+                                    cos_app = float(np.dot(v_intent / nv_intent, z_o))
+                                    gate_pass = cos_app > args.obj_cos_thresh
+                                    if gate_pass:
+                                        held_obj_gated_steps += 1
+                            if not gate_pass:
+                                held_obj = None      # 门控未过 → 本步不加物体约束
+                        if held_obj is not None:
                             a_v_o, _, _, h_o, _ = compute_h_coeffs_3d(
                                 p_o, Q_o, R_o, p2, Q2_diag, R2, z_o)
                             # M_obj = I:v_obj ≈ v_ee_world = 0.2*R1@u_v(被夹物体随 EE 平动)
@@ -628,6 +659,8 @@ def eval_libero(args: Args) -> None:
                     t += 1
                 except Exception as e:
                     logging.error(f"Caught exception: {e}")
+                    import traceback
+                    logging.error(traceback.format_exc())
                     break
 
             task_episodes += 1
@@ -669,6 +702,7 @@ def eval_libero(args: Args) -> None:
             "margin_mean": round(float(np.mean(margin_values)), 5) if margin_values else None,
             "held_obj_steps": held_obj_steps,
             "held_obj_active_steps": held_obj_active_steps,
+            "held_obj_gated_steps": held_obj_gated_steps,
         }
         env.close()
 
@@ -692,6 +726,8 @@ def eval_libero(args: Args) -> None:
         "obj_inflate": args.obj_inflate,
         "grasp_qpos_thresh": args.grasp_qpos_thresh,
         "grasp_dist": args.grasp_dist,
+        "obj_approach_gate": args.obj_approach_gate,
+        "obj_cos_thresh": args.obj_cos_thresh,
         "obj_extent_cap": args.obj_extent_cap,
         "total_episodes": total_episodes,
         "total_successes": total_successes,
