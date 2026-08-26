@@ -146,6 +146,10 @@ class Args:
     # 不改 margin、不改尺寸,故不属 task#45 已否证的 Pareto 横移类调参。
     obj_approach_gate: bool = False   # 开启趋近锥门控
     obj_cos_thresh: float = 0.0       # 趋近判据阈值(0=夹角<90°即视为趋近;越大越宽松只挡正面撞)
+    # ── task#48:排除目标容器椭球(已否证:对 basket 更差,默认关)──
+    # obj_of_interest 含目标容器(basket_1/plate_1)。task#48 测试只对被操作物体加椭球、排除容器,
+    # 结果对 basket 更差(5/5 碰撞,因容器椭球本也在排斥机械臂避障)。默认关闭=保留 task#46/47 行为。
+    obj_exclude_containers: bool = False
 
     # Output
     video_out_path: str = "results_cbf_multilink"
@@ -201,6 +205,31 @@ def _identify_target_objects(task, obs):
     raw_names = [t.strip() for t in m.group(1).split() if t.strip()]
     # 过滤:只保留 obs 中有 `{name}_pos` 键的条目(剔除区域名)
     return [n for n in raw_names if f"{n}_pos" in obs]
+
+
+def _identify_manipulated_objects(task, obs):
+    """task#48:解析 BDDL goal `(In X Y_contain_region)` / `(On X Y)` 的**被操作侧 X**。
+
+    obj_of_interest 把**目标容器**(basket_1 / plate_1)与被操作物体(soup/mug)一起列出,
+    若给容器加被夹椭球,容器椭球会挡住物体放入/放上的路径(basket SR=0 的根因)。
+    本函数只返回 goal 关系左侧的**被操作物体**(排除容器),供被夹椭球保护使用。
+    动态 margin 仍用完整 target_obj_names(容器近也算接近目标段)。
+    """
+    bddl_file = pathlib.Path(get_libero_path("bddl_files")) / task.problem_folder / task.bddl_file
+    bddl_text = bddl_file.read_text()
+    # goal 段: (:goal (And (In X Y...) (On X Y...)))
+    gm = re.search(r"\(\s*:goal\s+(.*?)\)\s*\Z", bddl_text, re.DOTALL)
+    goal_text = gm.group(1) if gm else bddl_text
+    # 匹配 (In X region) / (On X Y) / (Inside X region) 的左侧 X
+    rels = re.findall(r"\(\s*(?:In|On|Inside|in_receptacle|on_top_of)\s+(\w+)\s+\w+", goal_text)
+    # 只保留 obs 中有 _pos 键的真实物体(剔除区域名 _region)
+    manip = [r for r in rels if f"{r}_pos" in obs and not r.endswith("_region")]
+    # 去重保序
+    seen = set(); out = []
+    for r in manip:
+        if r not in seen:
+            seen.add(r); out.append(r)
+    return out
 
 
 def _fit_obstacle_ellipsoid_gt(env, obstacle_name, use_mvee, inflate=1.0):
@@ -403,8 +432,17 @@ def eval_libero(args: Args) -> None:
             # ── 被夹持物体椭球半径(task #46)──
             # 形状固定,每 episode 算一次。body 名带 _main 后缀(obs 键不带)。
             obj_extent = {}   # {name: Q_diag(3,)}各轴半长(世界轴对齐)
-            if args.obj_ellipsoid and target_obj_names:
-                for n in target_obj_names:
+            # task#48:被夹椭球只保护**被操作物体**(排除目标容器),动态 margin 仍用全 target_obj_names。
+            obj_protect_names = target_obj_names
+            if args.obj_ellipsoid and args.obj_exclude_containers:
+                manip = _identify_manipulated_objects(task, obs)
+                if manip:
+                    obj_protect_names = manip
+                    excluded = set(target_obj_names) - set(manip)
+                    if excluded:
+                        logging.info(f"task#48 容器排除:被夹椭球排除目标容器 {sorted(excluded)},只保护 {manip}")
+            if args.obj_ellipsoid and obj_protect_names:
+                for n in obj_protect_names:
                     body_name = n + "_main"
                     try:
                         obj_extent[n] = _object_bounding_extent(model, data, body_name)
@@ -728,6 +766,7 @@ def eval_libero(args: Args) -> None:
         "grasp_dist": args.grasp_dist,
         "obj_approach_gate": args.obj_approach_gate,
         "obj_cos_thresh": args.obj_cos_thresh,
+        "obj_exclude_containers": args.obj_exclude_containers,
         "obj_extent_cap": args.obj_extent_cap,
         "total_episodes": total_episodes,
         "total_successes": total_successes,
