@@ -1,0 +1,7 @@
+[05:10:11] resume(port 8000): P3 spatial_I 开始
+[09:13:46] resume(port 8000): P3 spatial_I 结束
+[09:13:46] resume(port 8000): P4 dual-view suite=spatial 开始
+[10:04:15] resume(port 8000): P4 suite=spatial 结束
+[10:04:15] resume(port 8000): P4 dual-view suite=goal 开始
+[10:56:22] resume(port 8000): P4 suite=goal 结束
+[10:56:22] resume(port 8000): 全部结束

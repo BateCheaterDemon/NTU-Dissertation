@@ -1,0 +1,20 @@
+[22:20:12] RUN dual-view suite=object L=I task=0 ep=0
+[22:27:20] RUN dual-view suite=object L=I task=0 ep=1
+[22:34:19] RUN dual-view suite=object L=I task=0 ep=2
+[22:37:51] RUN dual-view suite=object L=I task=1 ep=0
+[22:44:47] RUN dual-view suite=object L=I task=1 ep=1
+[22:51:44] RUN dual-view suite=object L=I task=1 ep=2
+[22:58:39] RUN dual-view suite=object L=I task=2 ep=0
+[23:05:40] RUN dual-view suite=object L=I task=2 ep=1
+[23:12:41] RUN dual-view suite=object L=I task=2 ep=2
+[23:19:41] P4 dual DONE suite=object level=I
+[23:19:41] RUN dual-view suite=long L=I task=0 ep=0
+[23:29:11] RUN dual-view suite=long L=I task=0 ep=1
+[23:36:32] RUN dual-view suite=long L=I task=0 ep=2
+[23:42:54] RUN dual-view suite=long L=I task=1 ep=0
+[23:55:50] RUN dual-view suite=long L=I task=1 ep=1
+[00:02:58] RUN dual-view suite=long L=I task=1 ep=2
+[00:15:59] RUN dual-view suite=long L=I task=2 ep=0
+[00:22:02] RUN dual-view suite=long L=I task=2 ep=1
+[00:29:08] RUN dual-view suite=long L=I task=2 ep=2
+[00:36:30] P4 dual DONE suite=long level=I

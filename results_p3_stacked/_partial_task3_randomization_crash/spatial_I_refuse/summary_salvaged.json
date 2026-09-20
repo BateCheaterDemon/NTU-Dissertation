@@ -1,0 +1,37 @@
+{
+  "_salvaged_from_run_log": true,
+  "_salvage_note": "summary.json 未写出(eval 中断,多为 policy server 掉线)。本文件由 run.log 逐 ep done=/collide= 标志重算。SR/CAR/SSR 均为这两个标志的简单比率,故与原脚本口径一致。latency/link_triggered_fraction/held_obj_*/gate_* 等无法从日志重建的字段为 None。",
+  "_salvage_source": "results_p3_stacked/spatial_I_refuse/run.log",
+  "total_episodes": 100,
+  "total_successes": 37,
+  "total_collides": 0,
+  "total_safesuccesses": 37,
+  "SR": 0.37,
+  "CAR": 1.0,
+  "SSR": 0.37,
+  "latency_ms_median": null,
+  "link_triggered_fraction": null,
+  "gate_triggered_eps": 48,
+  "gate_trigger_rate": 0.48,
+  "per_task": {
+    "pick_up_the_black_bowl_between_the_plate_and_the_ramekin_and_place_it_on_the_plate": {
+      "episodes": 50,
+      "successes": 26,
+      "collides": 0,
+      "safe_successes": 26,
+      "SR": 0.52,
+      "CAR": 1.0,
+      "SSR": 0.52
+    },
+    "pick_up_the_black_bowl_on_the_ramekin_and_place_it_on_the_plate": {
+      "episodes": 50,
+      "successes": 11,
+      "collides": 0,
+      "safe_successes": 11,
+      "SR": 0.22,
+      "CAR": 1.0,
+      "SSR": 0.22
+    }
+  },
+  "gate_trigger_step_median": 105.0
+}

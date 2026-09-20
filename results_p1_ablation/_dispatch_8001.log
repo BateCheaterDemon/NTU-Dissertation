@@ -1,0 +1,7 @@
+[06:55:43] START long_II_A1 (suite=long level=II h_margin=0.0 --stale-handle port=8001)
+[10:08:24] DONE long_II_A1 (exit=0)
+  safelibero_long LII A1: ep=200 SR=0.5 CAR=0.485 SSR=0.275 stale=True hm=0.0 link_trig=0.4952
+[10:08:24] START long_II_A2 (suite=long level=II h_margin=0.0 --no-stale-handle port=8001)
+[13:14:46] DONE long_II_A2 (exit=0)
+  safelibero_long LII A2: ep=200 SR=0.535 CAR=0.635 SSR=0.325 stale=False hm=0.0 link_trig=0.6825
+[13:14:46] START long_II_A4 (suite=long level=II h_margin=0.03 --stale-handle port=8001)

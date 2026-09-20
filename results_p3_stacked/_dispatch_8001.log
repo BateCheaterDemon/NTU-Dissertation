@@ -1,0 +1,15 @@
+[05:10:17] START long_II_refuse (port=8001)
+[13:47:43] DONE long_II_refuse (exit=0)
+  long_II_refuse: ep=200 SR=0.0 CAR=0.995 SSR=0.0 trig_rate=0.095 trig_med_step=312.0 refused=19 repaired=0 gate_ms=157.447
+[13:47:43] START long_II_repair_label (port=8001)
+[22:20:11] DONE long_II_repair_label (exit=0)
+  long_II_repair_label: ep=200 SR=0.0 CAR=0.92 SSR=0.0 trig_rate=0.08 trig_med_step=307.0 refused=0 repaired=16 gate_ms=156.106
+[22:20:11] P3 DONE long_II
+[09:33:28] START long_II_refuse (port=8001)
+[15:49:11] DONE long_II_refuse (exit=0)
+  long_II_refuse: ep=200 SR=0.35 CAR=0.995 SSR=0.35 trig_rate=0.29 trig_med_step=222.0 refused=58 repaired=0 gate_ms=163.555
+[15:49:11] P3 DONE long_II
+[15:49:11] START long_II_repair_label (port=8001)
+[22:29:18] DONE long_II_repair_label (exit=0)
+  long_II_repair_label: ep=200 SR=0.465 CAR=0.715 SSR=0.335 trig_rate=0.285 trig_med_step=220.0 refused=0 repaired=57 gate_ms=161.322
+[22:29:18] P3 DONE long_II

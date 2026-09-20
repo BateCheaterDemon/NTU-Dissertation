@@ -25,9 +25,19 @@ checkpoints/
 # 模型/视频/评测输出
 *.mp4
 videos/
+# results/ 在任意层级都忽略(含 scripts/results/ 这类相对路径误落产物);
+# 但根目录的 results/ 本身需可遍历,否则末尾的 ! 例外无法生效。
 results/
+!/results/
+/results/*
 results_cbf_*/
 wandb/
+# 例外:论文正文直接引用的判决证据(§4.1.4b 视角判决,json/log,无 mp4)
+!/results/iss_wrist/
+!/results/view_geom/
+
+# Claude Code 本地设置(机器相关,不共享;.claude/memory/ 仍入库)
+.claude/settings.local.json
 
 # 编辑器 / 系统
 .DS_Store

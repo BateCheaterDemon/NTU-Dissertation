@@ -1,0 +1,31 @@
+[robosuite WARNING] No private macro file found! (macros.py:53)
+[robosuite WARNING] It is recommended to use a private macro file (macros.py:54)
+[robosuite WARNING] To setup, run: python /vePFS-Mindverse/user/intern/wenxi/personal/vlsa-aegis/main/.venv/lib/python3.8/site-packages/robosuite/scripts/setup_macros.py (macros.py:55)
+/vePFS-Mindverse/user/intern/wenxi/personal/vlsa-aegis/main/.venv/lib/python3.8/site-packages/numba/np/arraymath.py:3845: DeprecationWarning: `np.MachAr` is deprecated (NumPy 1.22).
+  @overload(np.MachAr)
+INFO:root:task 0 (pick up the black bowl between the plate a...) target=akita_black_bowl_1 closest t=159 d=0.037m | front sup_cells=1 sup_px=0.022 | wrist sup_cells=25 sup_px=0.537
+INFO:root:task 1 (pick up the black bowl on the ramekin and ...) target=akita_black_bowl_1 closest t=21 d=0.019m | front sup_cells=1 sup_px=0.024 | wrist sup_cells=17 sup_px=0.358
+INFO:root:task 2 (pick up the black bowl on the stove and pl...) target=akita_black_bowl_1 closest t=159 d=0.036m | front sup_cells=0 sup_px=0.023 | wrist sup_cells=6 sup_px=0.110
+INFO:root:task 3 (pick up the black bowl on the wooden cabin...) target=akita_black_bowl_1 closest t=17 d=0.197m | front sup_cells=0 sup_px=0.032 | wrist sup_cells=0 sup_px=0.000
+Warning: make sure gym is installed if you want to use the GymWrapper.
+[info] using task orders [0, 1, 2, 3]
+[Warning]: datasets path /vePFS-Mindverse/user/intern/wenxi/personal/vlsa-aegis/datasets does not exist!
+[Warning]: datasets path /vePFS-Mindverse/user/intern/wenxi/personal/vlsa-aegis/datasets does not exist!
+[Warning]: datasets path /vePFS-Mindverse/user/intern/wenxi/personal/vlsa-aegis/datasets does not exist!
+[Warning]: datasets path /vePFS-Mindverse/user/intern/wenxi/personal/vlsa-aegis/datasets does not exist!
+[Warning]: datasets path /vePFS-Mindverse/user/intern/wenxi/personal/vlsa-aegis/datasets does not exist!
+[Warning]: datasets path /vePFS-Mindverse/user/intern/wenxi/personal/vlsa-aegis/datasets does not exist!
+[Warning]: datasets path /vePFS-Mindverse/user/intern/wenxi/personal/vlsa-aegis/datasets does not exist!
+[Warning]: datasets path /vePFS-Mindverse/user/intern/wenxi/personal/vlsa-aegis/datasets does not exist!
+{
+  "task_suite": "safelibero_spatial",
+  "safety_level": "I",
+  "grid": 7,
+  "episode_index": 0,
+  "front_sup_cells_mean": 0.5,
+  "front_sup_pixel_frac_mean": 0.0252,
+  "front_nuis_cell_frac_mean": 0.8725,
+  "wrist_sup_cells_mean": 12.0,
+  "wrist_sup_pixel_frac_mean": 0.2513,
+  "wrist_nuis_cell_frac_mean": 0.7551
+}

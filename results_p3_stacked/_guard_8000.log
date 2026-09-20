@@ -1,0 +1,25 @@
+[09:33:06] guard: 跑 spatial_I_refuse(第 1 次)
+  pick_up_the_black_bowl_on_the_ramekin_and_place_it_on_th n= 50 SR=0.220 CAR=1.000
+→ results_p3_stacked/spatial_I_refuse/summary_salvaged.json
+[11:03:28] guard: spatial_I_refuse 中断,准备重试
+[11:03:28] guard: 跑 spatial_I_refuse(第 2 次)
+  pick_up_the_black_bowl_on_the_ramekin_and_place_it_on_th n= 50 SR=0.180 CAR=1.000
+→ results_p3_stacked/spatial_I_refuse/summary_salvaged.json
+[12:33:11] guard: spatial_I_refuse 中断,准备重试
+[12:33:11] guard: 跑 spatial_I_refuse(第 3 次)
+  pick_up_the_black_bowl_on_the_ramekin_and_place_it_on_th n= 50 SR=0.220 CAR=1.000
+→ results_p3_stacked/spatial_I_refuse/summary_salvaged.json
+[14:05:42] guard: spatial_I_refuse 中断,准备重试
+[14:05:42] guard: 跑 spatial_I_repair_label(第 1 次)
+  pick_up_the_black_bowl_on_the_ramekin_and_place_it_on_th n= 50 SR=0.320 CAR=0.360
+→ results_p3_stacked/spatial_I_repair_label/summary_salvaged.json
+[15:50:46] guard: spatial_I_repair_label 中断,准备重试
+[15:50:46] guard: 跑 spatial_I_repair_label(第 2 次)
+  pick_up_the_black_bowl_on_the_ramekin_and_place_it_on_th n= 50 SR=0.340 CAR=0.400
+→ results_p3_stacked/spatial_I_repair_label/summary_salvaged.json
+[17:36:34] guard: spatial_I_repair_label 中断,准备重试
+[17:36:34] guard: 跑 spatial_I_repair_label(第 3 次)
+  pick_up_the_black_bowl_on_the_ramekin_and_place_it_on_th n= 50 SR=0.360 CAR=0.400
+→ results_p3_stacked/spatial_I_repair_label/summary_salvaged.json
+[19:23:36] guard: spatial_I_repair_label 中断,准备重试
+[19:23:36] guard: spatial_I 全部结束

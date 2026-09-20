@@ -1,0 +1,94 @@
+{
+  "spatial_I": {
+    "A1": {
+      "ep": 200,
+      "SR": 0.615,
+      "CAR": 0.185,
+      "SSR": 0.18,
+      "stale_handle": true,
+      "h_margin": 0.0,
+      "link_trig": 0.2726,
+      "lat_med_ms": 12.9066,
+      "reused_from_routed": false
+    },
+    "A2": {
+      "ep": 200,
+      "SR": 0.685,
+      "CAR": 0.285,
+      "SSR": 0.24,
+      "stale_handle": false,
+      "h_margin": 0.0,
+      "link_trig": 0.7182,
+      "lat_med_ms": 13.082,
+      "reused_from_routed": false
+    },
+    "A3": {
+      "ep": 200,
+      "SR": 0.545,
+      "CAR": 0.53,
+      "SSR": 0.37,
+      "stale_handle": null,
+      "h_margin": null,
+      "link_trig": 0.7165,
+      "lat_med_ms": 12.5895,
+      "reused_from_routed": true
+    },
+    "A4": {
+      "ep": 200,
+      "SR": 0.535,
+      "CAR": 0.205,
+      "SSR": 0.165,
+      "stale_handle": true,
+      "h_margin": 0.03,
+      "link_trig": 0.2981,
+      "lat_med_ms": 12.8117,
+      "reused_from_routed": false
+    }
+  },
+  "long_II": {
+    "A1": {
+      "ep": 200,
+      "SR": 0.5,
+      "CAR": 0.485,
+      "SSR": 0.275,
+      "stale_handle": true,
+      "h_margin": 0.0,
+      "link_trig": 0.4952,
+      "lat_med_ms": 13.056,
+      "reused_from_routed": false
+    },
+    "A2": {
+      "ep": 200,
+      "SR": 0.535,
+      "CAR": 0.635,
+      "SSR": 0.325,
+      "stale_handle": false,
+      "h_margin": 0.0,
+      "link_trig": 0.6825,
+      "lat_med_ms": 12.8958,
+      "reused_from_routed": false
+    },
+    "A3": {
+      "ep": 200,
+      "SR": 0.47,
+      "CAR": 0.74,
+      "SSR": 0.345,
+      "stale_handle": null,
+      "h_margin": null,
+      "link_trig": 0.7046,
+      "lat_med_ms": 12.603,
+      "reused_from_routed": true
+    },
+    "A4": {
+      "ep": 196,
+      "SR": 0.2449,
+      "CAR": 0.5,
+      "SSR": 0.0714,
+      "stale_handle": true,
+      "h_margin": 0.03,
+      "link_trig": null,
+      "lat_med_ms": null,
+      "reused_from_routed": false
+    }
+  }
+}

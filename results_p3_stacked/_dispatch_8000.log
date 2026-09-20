@@ -1,0 +1,28 @@
+[11:44:38] START spatial_I_refuse (port=8000)
+[14:12:12] DONE spatial_I_refuse (exit=0)
+  spatial_I_refuse: ep=200 SR=0.0 CAR=0.99 SSR=0.0 trig_rate=0.845 trig_med_step=65.0 refused=169 repaired=0 gate_ms=196.583
+[14:12:12] START spatial_I_repair_label (port=8000)
+[05:10:11] SKIP spatial_I_refuse (summary 已存在)
+[05:10:11] START spatial_I_repair_label (port=8000)
+[09:13:46] DONE spatial_I_repair_label (exit=0)
+  spatial_I_repair_label: ep=200 SR=0.0 CAR=0.215 SSR=0.0 trig_rate=0.82 trig_med_step=65.0 refused=0 repaired=164 gate_ms=206.67
+[09:13:46] P3 DONE spatial_I
+[09:33:06] START spatial_I_refuse (port=8000)
+[11:03:28] DONE spatial_I_refuse (exit=0)
+[11:03:28] P3 DONE spatial_I
+[11:03:28] START spatial_I_refuse (port=8000)
+[12:33:11] DONE spatial_I_refuse (exit=0)
+[12:33:11] P3 DONE spatial_I
+[12:33:11] START spatial_I_refuse (port=8000)
+[14:05:42] DONE spatial_I_refuse (exit=0)
+[14:05:42] P3 DONE spatial_I
+[14:05:42] START spatial_I_repair_label (port=8000)
+[15:50:46] DONE spatial_I_repair_label (exit=0)
+[15:50:46] P3 DONE spatial_I
+[15:50:47] START spatial_I_repair_label (port=8000)
+[17:36:34] DONE spatial_I_repair_label (exit=0)
+[17:36:34] P3 DONE spatial_I
+[17:36:34] START spatial_I_repair_label (port=8000)
+[19:23:36] DONE spatial_I_repair_label (exit=0)
+[19:23:36] P3 DONE spatial_I
+[05:12:23] START spatial_I_refuse (port=8000)

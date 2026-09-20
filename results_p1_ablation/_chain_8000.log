@@ -1,0 +1,3 @@
+[08:14:36] chain(port 8000): 等 results_p1_ablation/_dispatch_8000.log 出现 ALL DONE ...
+[11:44:38] chain(port 8000): 前一批完成
+[11:44:38] chain(port 8000): 开始 P3 spatial_I

@@ -1,0 +1,17 @@
+{
+  "_salvaged_from_run_log": true,
+  "_salvage_note": "会话中断导致 summary.json 未写出;本文件由 run.log 的逐 ep done=/collide= 标志重算(SR/CAR/SSR 均为这两个标志的简单比率,故重算与原脚本口径完全一致)。n=196 而非 200:第 4 个 task 在 ep=46 处被中断,缺 4 ep。",
+  "task_suite": "safelibero_long",
+  "safety_level": "II",
+  "arm": "A4",
+  "stale_handle": true,
+  "h_margin": 0.03,
+  "total_episodes": 196,
+  "total_successes": 48,
+  "total_collides": 98,
+  "total_safesuccesses": 14,
+  "SR": 0.2449,
+  "CAR": 0.5,
+  "SSR": 0.0714,
+  "link_triggered_fraction": null
+}

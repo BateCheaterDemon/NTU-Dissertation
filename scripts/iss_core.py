@@ -87,7 +87,8 @@ def _build_element(img, wrist_img, state, prompt):
 
 def iss_for_timestep(client, base_img_224, wrist_224, state, prompt, masks,
                      noise, p, replan_steps=5, n_keep=1, action_horizon=10,
-                     action_dim=32, rng=None, deterministic=False):
+                     action_dim=32, rng=None, deterministic=False,
+                     mask_view="front"):
     """对单个 timestep 算 49 维 ISS 向量。
 
     参数:
@@ -107,11 +108,20 @@ def iss_for_timestep(client, base_img_224, wrist_224, state, prompt, masks,
       action_horizon/action_dim: 论文式模式采样噪声的 shape(pi05_libero=10×32)。
       rng:         论文式模式用的 numpy Generator。
       deterministic: True=共享固定噪声(纯掩码信号);False=论文式独立随机噪声(默认)。
+      mask_view:   掩码施加在哪个视角。"front"(默认)= 掩 agentview 前视图、wrist 图保持
+                   完整,即 §4.1–4.3 的原口径;"wrist" = 掩 `observation/wrist_image`、
+                   前视图保持完整。后者用于 §4.3.6 的「物体大近」对照:π0.5 同时吃两路
+                   图像,腕部视角下同一物体又大又近,故切换掩码视角即得一个**同 benchmark、
+                   同 episode、同采样点**的视角几何对照,不需引入外部 benchmark。
+                   两个分支唯一的差异是「哪一路图被掩」,其余(掩码集、噪声、n_keep、
+                   无偏分母)完全一致 → 严格配对。
 
     返回:
       iss: (G,) 每个网格 token 的 ISS 分。
       a_ref: (n_keep, 7) 参考 action(未掩码)。
     """
+    if mask_view not in ("front", "wrist"):
+        raise ValueError(f"mask_view 必须是 'front' 或 'wrist',收到 {mask_view!r}")
     N, G = masks.shape
     rng = np.random.default_rng() if rng is None else rng
 
@@ -127,8 +137,13 @@ def iss_for_timestep(client, base_img_224, wrist_224, state, prompt, masks,
     inv_p0 = 1.0 / (N * (1.0 - p))                          # 无偏分母(Eq.12)
     for k in range(N):
         m = masks[k]
-        masked_img = apply_mask(base_img_224, m, size=224)  # Ṽ_k
-        el_k = _build_element(masked_img, wrist_224, state, prompt)
+        # Ṽ_k:只掩 mask_view 指定的那一路图,另一路原样传入(严格配对的唯一差异点)
+        if mask_view == "front":
+            el_k = _build_element(apply_mask(base_img_224, m, size=224), wrist_224,
+                                  state, prompt)
+        else:
+            el_k = _build_element(base_img_224, apply_mask(wrist_224, m, size=224),
+                                  state, prompt)
         el_k["_noise"] = noise if deterministic else _rand_noise()
         a_k = client.infer(el_k)["actions"][:n_keep].astype(np.float64)
         # L(X, m^k) = Σ_step ‖â_k − a*‖²₂(action MSE,Eq.16 的 KL 等价代理)

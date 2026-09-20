@@ -1,0 +1,7 @@
+[05:10:17] resume(port 8001): P3 long_II 开始
+[22:20:11] resume(port 8001): P3 long_II 结束
+[22:20:11] resume(port 8001): P4 dual-view suite=object 开始
+[23:19:41] resume(port 8001): P4 suite=object 结束
+[23:19:41] resume(port 8001): P4 dual-view suite=long 开始
+[00:36:30] resume(port 8001): P4 suite=long 结束
+[00:36:30] resume(port 8001): 全部结束

@@ -1,0 +1,20 @@
+[09:13:46] RUN dual-view suite=spatial L=I task=0 ep=0
+[09:21:35] RUN dual-view suite=spatial L=I task=0 ep=1
+[09:27:00] RUN dual-view suite=spatial L=I task=0 ep=2
+[09:34:13] RUN dual-view suite=spatial L=I task=1 ep=0
+[09:41:33] RUN dual-view suite=spatial L=I task=1 ep=1
+[09:44:14] RUN dual-view suite=spatial L=I task=1 ep=2
+[09:51:53] RUN dual-view suite=spatial L=I task=2 ep=0
+[09:56:29] RUN dual-view suite=spatial L=I task=2 ep=1
+[10:00:40] RUN dual-view suite=spatial L=I task=2 ep=2
+[10:04:15] P4 dual DONE suite=spatial level=I
+[10:04:15] RUN dual-view suite=goal L=I task=0 ep=0
+[10:11:33] RUN dual-view suite=goal L=I task=0 ep=1
+[10:18:44] RUN dual-view suite=goal L=I task=0 ep=2
+[10:25:15] RUN dual-view suite=goal L=I task=1 ep=0
+[10:27:37] RUN dual-view suite=goal L=I task=1 ep=1
+[10:34:08] RUN dual-view suite=goal L=I task=1 ep=2
+[10:36:50] RUN dual-view suite=goal L=I task=2 ep=0
+[10:44:01] RUN dual-view suite=goal L=I task=2 ep=1
+[10:51:16] RUN dual-view suite=goal L=I task=2 ep=2
+[10:56:22] P4 dual DONE suite=goal level=I

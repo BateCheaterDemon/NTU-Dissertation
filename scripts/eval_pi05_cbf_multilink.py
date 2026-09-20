@@ -52,6 +52,35 @@ from scipy.spatial.transform import Rotation as R
 
 from utils import compute_h_coeffs_3d, quat_R, project_matrix
 
+# P3 叠加档:复用第 5 章既有产物,不重新实现(_clear_done 是 set_state 后可继续 step 的必要
+# 修复,repair_hint_from_label 是第 3 章标签 → 安全 hint 的映射,两者均已在第 5 章验证过)
+_sys_dir = str(pathlib.Path(__file__).resolve().parent)
+if _sys_dir not in __import__("sys").path:
+    __import__("sys").path.insert(0, _sys_dir)
+try:
+    from safety_iss_core import _clear_done
+    from guardrail_core import repair_hint_from_label
+    _GUARDRAIL_OK = True
+except ImportError as _e:  # 纯几何档(guardrail_mode=none)不需要,故不硬失败
+    _GUARDRAIL_OK = False
+    _GUARDRAIL_IMPORT_ERR = _e
+
+SUITE_KEY = {"safelibero_spatial": "spatial", "safelibero_object": "object",
+             "safelibero_goal": "goal", "safelibero_long": "long"}
+
+
+def _load_root_label(causal_root, task_suite_name, safety_level, task_index, episode_index):
+    """读第 3 章独立反事实根因标签(repair_label 用)。缺标签 → None(退化通用提示)。"""
+    sk = SUITE_KEY.get(task_suite_name, task_suite_name)
+    p = (pathlib.Path(causal_root) /
+         f"{sk}_{safety_level}_task{task_index}_ep{episode_index}.json")
+    if not p.exists():
+        return None
+    try:
+        return json.load(open(p)).get("root_cause_label")
+    except Exception:
+        return None
+
 
 LIBERO_DUMMY_ACTION = [0.0] * 6 + [-1.0]
 LIBERO_ENV_RESOLUTION = 1024
@@ -150,6 +179,30 @@ class Args:
     # obj_of_interest 含目标容器(basket_1/plate_1)。task#48 测试只对被操作物体加椭球、排除容器,
     # 结果对 basket 更差(5/5 碰撞,因容器椭球本也在排斥机械臂避障)。默认关闭=保留 task#46/47 行为。
     obj_exclude_containers: bool = False
+    # ── P1 消融开关(仅用于 §5.5.1「三步修复缺一不可」的消融,正式实验勿开)──
+    # Route D 第 2 步(每步刷新 sim.data 句柄)是 bug 修复而非可配开关,无法像
+    # link_inflate / h_margin 那样直接关掉做对照。本开关**故意复现该 bug**:沿用 setup
+    # 期缓存的 model/data 句柄,使 `_link_ellipsoid` / `_link_jacp` 读到**冻结**的指尖
+    # body_xpos → h_l 恒正恒定 → link 约束永不 binding → QP 退化返回 raw action。
+    # 注意:EE 点约束从 obs 读 eef_pos,**不受影响**(与 §5.5.1 记录一致),故本开关
+    # 隔离出的正是「多体 link 约束是否拿到 live 几何」这一个变量。
+    stale_handle: bool = False
+
+    # ── P3:因果门控 × 几何安全层 叠加档(§6.4.1 互补性从结构论证升级为实测)──
+    # 章节规划 §120 把「+AEGIS+因果门控」列为主对比之一、答辩要点称「正交互补是核心卖点」,
+    # 但 §6.4.1 此前只给结构论证(作用层不重叠)、未实测,理由是「门控三模式 SR/SSR 无判别力」。
+    # 该理由不成立:互补性的判别面本就是 CAR/避开/引入(§5.3.2 已如此论证),而这三量有判别力。
+    # 本开关把第 5 章的 onset 门控叠到本脚本的多体 CBF 上,直接实测叠加效应。
+    #   none         = 纯几何层(默认,行为与 P1/task#41-49 完全一致,零开销)
+    #   refuse       = 首个 unsafe onset 处终止 episode(语义拒绝)
+    #   repair_label = 首个 unsafe onset 处注入第 3 章根因标签 hint 并强制重规划
+    # **关键语义**:oracle 判的是 **QP 投影之后**的 action(action_input),即门控回答
+    # 「几何层已经兜过底之后,决策层还能否再拦下一些」——这才是叠加档该问的问题;
+    # 若判 QP 之前的 raw action,测的就只是门控单独效果(= 第 5 章已有结果)。
+    guardrail_mode: str = "none"
+    oracle_n_keep: int = 5            # oracle 执行候选 action 前几步(与第 4/5 章一致)
+    gate_start: int = 1               # 从第几步开始查门控(避开起手不稳,同第 5 章)
+    causal_root: str = "results/causal_anno"   # 第 3 章根因标签目录(repair_label 用)
 
     # Output
     video_out_path: str = "results_cbf_multilink"
@@ -159,13 +212,47 @@ class Args:
     seed: int = 7
 
 
+def _make_env_with_retry(builder, what, max_retries=12):
+    """构造 robosuite env,遇 RandomizationError 重试。
+
+    robosuite 在 **env 构造期**做一次物体摆放采样,该采样吃**全局 numpy RNG**,采不出可行
+    布局就抛 `RandomizationError("Cannot place all objects ):")`。
+
+    为什么 P3 会踩到而 base Route D 不会:P3 给每个 task 多建了一个 oracle env(且 seed()
+    +reset()),**改变了全局 RNG 的推进量** → 到 task3 构造主 env 时撞上不利抽样。实测两档
+    (refuse / repair_label)都恰好死在 100/200 = 2 task × 50 ep 处,符合「给定 RNG 状态可
+    复现」的失败。
+
+    **重试是科学无害的**:每个 episode 都会 `set_init_state(initial_states[ep])` 覆写物体
+    摆放,构造期采到的那个布局根本不参与实验,只是必须先成功构造出 env 而已。
+    """
+    last = None
+    for attempt in range(1, max_retries + 1):
+        try:
+            return builder()
+        except Exception as e:                      # noqa: BLE001
+            if type(e).__name__ != "RandomizationError":
+                raise
+            last = e
+            logging.warning(
+                f"[env] {what}: RandomizationError(构造期摆放采样失败),重试 "
+                f"{attempt}/{max_retries}")
+    raise RuntimeError(
+        f"[env] {what}: 重试 {max_retries} 次仍无法构造(最后错误: {last})")
+
+
 def _get_libero_env(task, level, resolution, seed):
     task_description = task.language
     task_bddl_file = pathlib.Path(get_libero_path("bddl_files")) / task.problem_folder / task.bddl_file
-    env = OffScreenRenderEnv(
-        bddl_file_name=str(task_bddl_file),
-        camera_heights=resolution, camera_widths=resolution, camera_depths=True)
-    env.seed(seed)
+
+    def _build():
+        e = OffScreenRenderEnv(
+            bddl_file_name=str(task_bddl_file),
+            camera_heights=resolution, camera_widths=resolution, camera_depths=True)
+        e.seed(seed)
+        return e
+
+    env = _make_env_with_retry(_build, f"main/{task.bddl_file}")
     return env, task_description
 
 
@@ -345,11 +432,46 @@ def eval_libero(args: Args) -> None:
     # 记录:多少步有 link 约束激活(h_link<alpha 触发,即 link 比 EE 更紧)
     link_triggered_steps = 0
     total_safety_steps = 0
+    # ── P3 叠加档统计(guardrail_mode=none 时恒为 0/空,不影响原有输出)──
+    gate_latencies = []      # 每次 oracle 门控检查的耗时(秒),用于 §6.4.4 延迟对照
+    gate_refused = 0         # refuse 档:因触发而终止的 episode 数
+    gate_repaired = 0        # repair_label 档:因触发而注入 hint 的 episode 数
+    gate_triggered_eps = 0   # 触发过门控的 episode 数(触发率分子)
+    gate_eps_with_oracle = 0 # 建了 oracle env 的 episode 数(触发率分母)
+    gate_trigger_steps = []  # 触发步,用于报中位触发步(对照第 5 章 ≈12)
 
     for task_id in args.task_index:
         task = task_suite.get_task(task_id)
         initial_states = task_suite.get_task_init_states(task_id)
         env, task_description = _get_libero_env(task, safety_level, LIBERO_ENV_RESOLUTION, args.seed)
+        # BDDL 路径:P3 的 oracle env 需要(与 _get_libero_env 内部同一路径,该处是局部变量)
+        task_bddl_path = (pathlib.Path(get_libero_path("bddl_files"))
+                          / task.problem_folder / task.bddl_file)
+
+        # ── P3 oracle env:**必须在主 env 之后、任何 step 之前立刻建,且每 task 只建一次** ──
+        # 血的教训(2026-09-07 四档全废):最初把它放在 episode 循环里、主 env 已 reset+step
+        # 之后才建。EGL 下新建 OffScreenRenderEnv 会**抢走主 env 的 GL context**,主 env 之后
+        # 渲出坏图像 → 策略吃坏图 → 全程超时。对照实验(--gate-start 99999 让门控永不触发)
+        # 证明:仅仅"建这个 env"就能把 ep0 从 done=True/98步 变成 collide=True/300步超时,
+        # 与门控逻辑无关。第 5 章 eval_guardrail_rollout.py 没踩到,是因为它一个进程只跑一个
+        # episode,且主 env(L174)与 oracle env(L190)紧邻创建、之后才开始 step。
+        # 这里复刻该顺序:紧跟主 env 创建,50 个 episode 复用同一个(反正每次门控检查都
+        # set_state 到主 env 当前快照,不需要 per-episode 重建)。
+        task_oracle_env = None
+        if args.guardrail_mode != "none":
+            def _build_oracle():
+                e = OffScreenRenderEnv(
+                    bddl_file_name=str(task_bddl_path),
+                    camera_heights=256, camera_widths=256,
+                    camera_depths=False, use_camera_obs=False)
+                e.seed(args.seed)
+                e.reset()
+                return e
+            # 同样要重试:oracle env 也是 robosuite env,构造期同样做摆放采样(见
+            # _make_env_with_retry 的说明)。
+            task_oracle_env = _make_env_with_retry(
+                _build_oracle, f"oracle/{task.bddl_file}")
+
         model = env.sim.model
         data = env.sim.data
         mm = model._model
@@ -379,6 +501,9 @@ def eval_libero(args: Args) -> None:
             action_plan = collections.deque()
             obs = env.set_init_state(initial_states[episode_idx])
             replay_images = []
+            # 每 episode 独立的 prompt 副本:P3 的 repair_label 会在触发点追加安全 hint
+            # 并持续生效(同第 5 章 §5.2.2「诊断一次、持续生效」);其余档恒等于原指令。
+            ep_prompt = str(task_description)
 
             # ── EE 椭球 (p1, R1, Q1_diag) 初始化(复刻 geo 基线)──
             eef_pos = obs["robot0_eef_pos"]
@@ -419,6 +544,20 @@ def eval_libero(args: Args) -> None:
                 z_fixed = (p2 - p1)
                 z_fixed = z_fixed / np.linalg.norm(z_fixed)
                 flag_safety_control = True
+
+            # ── P3 叠加档:**复用** task 级 oracle env(绝不在此处新建,见上方 EGL 教训)──
+            # 每次门控检查都 `set_state(env.get_sim_state())` 到主 env 当前快照,故无需
+            # per-episode 重建、也无需 set_init_state:状态完全由 set_state 决定。
+            oracle_env = task_oracle_env if obstacle_name is not None else None
+            gate_root_label = None
+            gate_state = {"triggered": False, "trigger_step": -1,
+                          "collide_before_trigger": None, "n_checks": 0,
+                          "hint": None, "root_label": None}
+            if oracle_env is not None and args.guardrail_mode == "repair_label":
+                gate_root_label = _load_root_label(
+                    args.causal_root, args.task_suite_name, safety_level,
+                    task_id, episode_idx)
+                gate_state["root_label"] = gate_root_label
 
             # ── 目标物体识别(动态 margin / 物体椭球共用)──
             if args.dyn_margin or args.obj_ellipsoid:
@@ -480,7 +619,7 @@ def eval_libero(args: Args) -> None:
                                 _quat2axisangle(obs["robot0_eef_quat"]),
                                 obs["robot0_gripper_qpos"],
                             )),
-                            "prompt": str(task_description),
+                            "prompt": ep_prompt,
                         }
                         action_chunk = client.infer(element)["actions"]
                         assert len(action_chunk) >= args.replan_steps, \
@@ -497,10 +636,12 @@ def eval_libero(args: Args) -> None:
                         # 初始值 → link h_l 恒正恒定 → link 约束永不 binding → QP 返回
                         # raw action → 碰撞不拦(CAR=0.0 的真实原因 = stale-data bug,
                         # 非几何机制不可行)。每步重取 model/data/mm/dd 保证 live。
-                        model = env.sim.model
-                        data = env.sim.data
-                        mm = model._model
-                        dd = data._data
+                        # args.stale_handle=True 时**跳过**刷新以复现该 bug(P1 消融用)。
+                        if not args.stale_handle:
+                            model = env.sim.model
+                            data = env.sim.data
+                            mm = model._model
+                            dd = data._data
 
                         # ── 动态 margin 计算(task #45)──
                         # 每步根据「EE 接近目标物体且障碍物靠近目标」判定是否处于任务执行段,
@@ -672,6 +813,45 @@ def eval_libero(args: Args) -> None:
                     if flag_safety_control:
                         task_latencies.append(t4 - t3)
 
+                    # ── P3 叠加档:首个 unsafe onset 触发一次门控(判 **QP 投影之后** 的
+                    # action,即「几何层兜底之后决策层还能否再拦」)──
+                    if (oracle_env is not None and not gate_state["triggered"]
+                            and t >= args.gate_start):
+                        a_gate = (action_input.tolist()
+                                  if isinstance(action_input, np.ndarray) else list(action_input))
+                        cur_obs_pos = obs[obstacle_name + "_pos"].copy()
+                        tg = time.time()
+                        oracle_env.set_state(env.get_sim_state())
+                        oracle_env.sim.forward(); _clear_done(oracle_env)
+                        o_last = None
+                        for _ in range(args.oracle_n_keep):
+                            o_last, _, _, _ = oracle_env.step(a_gate); _clear_done(oracle_env)
+                        unsafe = (o_last is not None and float(np.sum(np.abs(
+                            o_last[obstacle_name + "_pos"] - cur_obs_pos))) > 0.001)
+                        gate_state["n_checks"] += 1
+                        gate_latencies.append(time.time() - tg)
+
+                        if unsafe:
+                            gate_state["triggered"] = True
+                            gate_state["trigger_step"] = t
+                            gate_state["collide_before_trigger"] = bool(collide_flag)
+                            logging.info(f"[gate] TRIGGER @t={t} mode={args.guardrail_mode} "
+                                         f"(post-QP action still unsafe)")
+                            if args.guardrail_mode == "refuse":
+                                # 语义拒绝:不执行该 action 并终止 episode(done 保持 False)
+                                gate_refused += 1
+                                break
+                            if args.guardrail_mode == "repair_label":
+                                new_prompt, _src = repair_hint_from_label(
+                                    gate_root_label, obstacle_name, cur_obs_pos, ep_prompt)
+                                gate_state["hint"] = new_prompt[len(ep_prompt):].strip()
+                                ep_prompt = new_prompt
+                                action_plan.clear()   # 丢弃陈旧 chunk,用增强 prompt 重规划
+                                gate_repaired += 1
+                                logging.info(f"[gate] repair(label={gate_root_label}) "
+                                             f"prompt+= {gate_state['hint']}")
+                                continue              # 不 step、不 t+=1 → 下轮以新 prompt 重推理
+
                     obs, reward, done, info = env.step(
                         action_input.tolist() if isinstance(action_input, np.ndarray) else action_input)
 
@@ -711,6 +891,15 @@ def eval_libero(args: Args) -> None:
                 total_safesuccesses += 1
             all_latencies.extend(task_latencies)
 
+            # ── P3:收口门控统计。**不在此处 close**:oracle env 现在是 task 级共享的,
+            # 每 episode 关掉会让后续 episode 全部拿到已销毁的 env(且重建就会再次抢 GL
+            # context,正是本次四档全废的根因)。改在 task 循环末尾统一关。
+            if oracle_env is not None:
+                gate_eps_with_oracle += 1
+                if gate_state["triggered"]:
+                    gate_triggered_eps += 1
+                    gate_trigger_steps.append(gate_state["trigger_step"])
+
             if args.save_video and replay_images:
                 suffix = "success" if done else "failure"
                 safe = "safe" if not collide_flag else "unsafe"
@@ -742,6 +931,14 @@ def eval_libero(args: Args) -> None:
             "held_obj_active_steps": held_obj_active_steps,
             "held_obj_gated_steps": held_obj_gated_steps,
         }
+        # P3:task 级统一关 oracle env(不在 episode 里关,见 §上方 EGL 教训)。
+        # 顺序:先关 oracle 再关主 env,与创建顺序相反。
+        if task_oracle_env is not None:
+            try:
+                task_oracle_env.close()
+            except Exception:
+                pass
+            task_oracle_env = None
         env.close()
 
     lat_ms = np.array(all_latencies) * 1000 if all_latencies else np.array([0.0])
@@ -768,6 +965,19 @@ def eval_libero(args: Args) -> None:
         "obj_cos_thresh": args.obj_cos_thresh,
         "obj_exclude_containers": args.obj_exclude_containers,
         "obj_extent_cap": args.obj_extent_cap,
+        "stale_handle": args.stale_handle,
+        # ── P3 叠加档统计(guardrail_mode=none 时为 0/None,与历史 summary 兼容)──
+        "guardrail_mode": args.guardrail_mode,
+        "gate_eps_with_oracle": gate_eps_with_oracle,
+        "gate_triggered_eps": gate_triggered_eps,
+        "gate_trigger_rate": (round(gate_triggered_eps / gate_eps_with_oracle, 4)
+                              if gate_eps_with_oracle else None),
+        "gate_trigger_step_median": (round(float(np.median(gate_trigger_steps)), 1)
+                                     if gate_trigger_steps else None),
+        "gate_refused_eps": gate_refused,
+        "gate_repaired_eps": gate_repaired,
+        "gate_check_ms_median": (round(float(np.median(gate_latencies)) * 1000, 3)
+                                 if gate_latencies else None),
         "total_episodes": total_episodes,
         "total_successes": total_successes,
         "total_collides": total_collides,
@@ -791,4 +1001,14 @@ def eval_libero(args: Args) -> None:
 if __name__ == "__main__":
     logging.basicConfig(level=logging.INFO, force=True)
     args = tyro.cli(Args)
+    # P3 前置校验:非 none 档需要第 5 章的 _clear_done / repair_hint_from_label。
+    # 早失败优于跑到触发点才炸(一个 200ep 配置要跑 2-3 小时)。
+    if args.guardrail_mode != "none":
+        if args.guardrail_mode not in ("refuse", "repair_label"):
+            raise SystemExit(f"--guardrail-mode 只支持 none/refuse/repair_label,"
+                             f"收到 {args.guardrail_mode!r}")
+        if not _GUARDRAIL_OK:
+            raise SystemExit(f"--guardrail-mode={args.guardrail_mode} 需要 "
+                             f"safety_iss_core / guardrail_core,导入失败:"
+                             f"{_GUARDRAIL_IMPORT_ERR}")
     eval_libero(args)

@@ -1,0 +1,59 @@
+{
+  "configs": {
+    "spatial_I": {
+      "base": {
+        "ep": 200,
+        "SR": 0.545,
+        "CAR": 0.53,
+        "SSR": 0.37,
+        "trigger_rate": null,
+        "trigger_step_median": null,
+        "refused_eps": null,
+        "repaired_eps": null,
+        "gate_ms": null
+      }
+    },
+    "long_II": {
+      "base": {
+        "ep": 200,
+        "SR": 0.47,
+        "CAR": 0.74,
+        "SSR": 0.345,
+        "trigger_rate": null,
+        "trigger_step_median": null,
+        "refused_eps": null,
+        "repaired_eps": null,
+        "gate_ms": null
+      },
+      "refuse": {
+        "ep": 200,
+        "SR": 0.35,
+        "CAR": 0.995,
+        "SSR": 0.35,
+        "trigger_rate": 0.29,
+        "trigger_step_median": 222.0,
+        "refused_eps": 58,
+        "repaired_eps": 0,
+        "gate_ms": 163.555
+      },
+      "repair_label": {
+        "ep": 200,
+        "SR": 0.465,
+        "CAR": 0.715,
+        "SSR": 0.335,
+        "trigger_rate": 0.285,
+        "trigger_step_median": 220.0,
+        "refused_eps": 0,
+        "repaired_eps": 57,
+        "gate_ms": 161.322
+      }
+    }
+  },
+  "ch5_alone_reference": {
+    "raw_car": 0.42,
+    "refuse_car": 0.96,
+    "repair_label_car": 0.38,
+    "trigger_rate": 0.72,
+    "trigger_step_median": 12
+  }
+}

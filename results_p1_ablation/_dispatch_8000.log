@@ -1,0 +1,10 @@
+[06:55:38] START spatial_I_A1 (suite=spatial level=I h_margin=0.0 --stale-handle port=8000)
+[08:33:10] DONE spatial_I_A1 (exit=0)
+  safelibero_spatial LI A1: ep=200 SR=0.615 CAR=0.185 SSR=0.18 stale=True hm=0.0 link_trig=0.2726
+[08:33:10] START spatial_I_A2 (suite=spatial level=I h_margin=0.0 --no-stale-handle port=8000)
+[10:03:50] DONE spatial_I_A2 (exit=0)
+  safelibero_spatial LI A2: ep=200 SR=0.685 CAR=0.285 SSR=0.24 stale=False hm=0.0 link_trig=0.7182
+[10:03:50] START spatial_I_A4 (suite=spatial level=I h_margin=0.03 --stale-handle port=8000)
+[11:44:24] DONE spatial_I_A4 (exit=0)
+  safelibero_spatial LI A4: ep=200 SR=0.535 CAR=0.205 SSR=0.165 stale=True hm=0.03 link_trig=0.2981
+[11:44:24] ALL DONE (port 8000)

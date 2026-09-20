@@ -1,0 +1,122 @@
+{
+  "task_suite": "safelibero_object",
+  "safety_level": "I",
+  "grid": 7,
+  "episode_index": 0,
+  "tasks": [
+    {
+      "task_index": 0,
+      "language": "pick up the orange juice and place it in the basket",
+      "target_object": "orange_juice_1",
+      "closest_step": 159,
+      "closest_dist_m": 0.0211,
+      "front": {
+        "sup_cells": 1,
+        "act_cells": 7,
+        "nuis_cells": 41,
+        "total_cells": 49,
+        "sup_cell_frac": 0.0204,
+        "nuis_cell_frac": 0.8367,
+        "sup_pixel_frac": 0.0526,
+        "act_pixel_frac": 0.114
+      },
+      "wrist": {
+        "sup_cells": 7,
+        "act_cells": 0,
+        "nuis_cells": 42,
+        "total_cells": 49,
+        "sup_cell_frac": 0.1429,
+        "nuis_cell_frac": 0.8571,
+        "sup_pixel_frac": 0.1076,
+        "act_pixel_frac": 0.0
+      }
+    },
+    {
+      "task_index": 1,
+      "language": "pick up the chocolate pudding and place it in the basket",
+      "target_object": "chocolate_pudding_1",
+      "closest_step": 159,
+      "closest_dist_m": 0.2124,
+      "front": {
+        "sup_cells": 1,
+        "act_cells": 4,
+        "nuis_cells": 44,
+        "total_cells": 49,
+        "sup_cell_frac": 0.0204,
+        "nuis_cell_frac": 0.898,
+        "sup_pixel_frac": 0.0501,
+        "act_pixel_frac": 0.0892
+      },
+      "wrist": {
+        "sup_cells": 0,
+        "act_cells": 0,
+        "nuis_cells": 49,
+        "total_cells": 49,
+        "sup_cell_frac": 0.0,
+        "nuis_cell_frac": 1.0,
+        "sup_pixel_frac": 0.0,
+        "act_pixel_frac": 0.0002
+      }
+    },
+    {
+      "task_index": 2,
+      "language": "pick up the milk and place it in the basket",
+      "target_object": "milk_1",
+      "closest_step": 42,
+      "closest_dist_m": 0.0406,
+      "front": {
+        "sup_cells": 1,
+        "act_cells": 4,
+        "nuis_cells": 44,
+        "total_cells": 49,
+        "sup_cell_frac": 0.0204,
+        "nuis_cell_frac": 0.898,
+        "sup_pixel_frac": 0.0516,
+        "act_pixel_frac": 0.0869
+      },
+      "wrist": {
+        "sup_cells": 4,
+        "act_cells": 0,
+        "nuis_cells": 45,
+        "total_cells": 49,
+        "sup_cell_frac": 0.0816,
+        "nuis_cell_frac": 0.9184,
+        "sup_pixel_frac": 0.0733,
+        "act_pixel_frac": 0.0004
+      }
+    },
+    {
+      "task_index": 3,
+      "language": "pick up the bbq sauce and place it in the basket",
+      "target_object": "bbq_sauce_1",
+      "closest_step": 156,
+      "closest_dist_m": 0.0137,
+      "front": {
+        "sup_cells": 2,
+        "act_cells": 5,
+        "nuis_cells": 42,
+        "total_cells": 49,
+        "sup_cell_frac": 0.0408,
+        "nuis_cell_frac": 0.8571,
+        "sup_pixel_frac": 0.0581,
+        "act_pixel_frac": 0.1156
+      },
+      "wrist": {
+        "sup_cells": 6,
+        "act_cells": 0,
+        "nuis_cells": 43,
+        "total_cells": 49,
+        "sup_cell_frac": 0.1224,
+        "nuis_cell_frac": 0.8776,
+        "sup_pixel_frac": 0.1204,
+        "act_pixel_frac": 0.0001
+      }
+    }
+  ],
+  "front_sup_cells_mean": 1.25,
+  "front_sup_pixel_frac_mean": 0.0531,
+  "front_nuis_cell_frac_mean": 0.8725,
+  "wrist_sup_cells_mean": 4.25,
+  "wrist_sup_pixel_frac_mean": 0.0753,
+  "wrist_nuis_cell_frac_mean": 0.9133
+}

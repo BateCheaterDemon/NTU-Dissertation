@@ -1,0 +1,57 @@
+{
+  "n_episodes": 36,
+  "n_paired_points": 518,
+  "grid": 49,
+  "topk": 5,
+  "all_front": {
+    "sup_cells": 2.494,
+    "nmr_sup": 0.0591,
+    "enr_mean": 1.413,
+    "enr_median": 0.0
+  },
+  "all_wrist": {
+    "sup_cells": 6.992,
+    "nmr_sup": 0.1293,
+    "enr_mean": 0.983,
+    "enr_median": 0.0
+  },
+  "all_dNMR": {
+    "mean": 0.0703,
+    "pos": 165,
+    "neg": 71,
+    "p": 0.0
+  },
+  "all_dEnr": {
+    "mean": -0.43,
+    "pos": 155,
+    "neg": 123,
+    "p": 0.062796
+  },
+  "matched_n": 52,
+  "matched_front": {
+    "sup_cells": 5.942,
+    "nmr": 0.1385,
+    "enr_mean": 1.224,
+    "enr_median": 1.312,
+    "vs_chance_p": 0.889884
+  },
+  "matched_wrist": {
+    "sup_cells": 9.731,
+    "nmr": 0.1808,
+    "enr_mean": 0.912,
+    "enr_median": 0.817,
+    "vs_chance_p": 0.126347
+  },
+  "matched_dEnr": {
+    "mean": -0.3121,
+    "pos": 16,
+    "neg": 21,
+    "p": 0.511376
+  },
+  "all_dConcentration": {
+    "mean": -0.0062,
+    "pos": 230,
+    "neg": 288,
+    "p": 0.012191
+  }
+}

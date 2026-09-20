@@ -72,6 +72,13 @@ class Args:
     n_keep: int = 1
     deterministic: bool = True         # True=固定 zero-noise,贴论文"predicted action means"
     iss_seed: int = 0
+    # ── §4.3.6「物体大近」视角对照(P4)──
+    # "front"(默认)= 掩 agentview 前视图 + 用 agentview 分割定四区,即 §4.1–4.3 原口径。
+    # "wrist" = 掩 `observation/wrist_image` + 用腕部相机分割定四区。π0.5 同时吃两路图,
+    # 腕部视角下同一物体又大又近(实测 sup 占 25/49 格 vs 前视图 1/49,见
+    # diag_view_geometry.py),故切换视角即得**同 benchmark、同 episode、同采样点**的
+    # 「物体大近」对照,不需引入 AGNOSTOS 等外部 benchmark 即可检验 §4.1.4 的机制断言。
+    mask_view: str = "front"
     out_json: str = "results/iss/_ep.json"
     save_heatmap: bool = False         # 存 saliency 热图(叠在原图上)作为扁平信号证据
     heatmap_dir: str = "results/iss/_heatmaps"
@@ -256,12 +263,16 @@ def replay_seg(args, bddl, inits, action_seq, sample_steps, obstacle_name):
                 "instance_to_id": dict(env.instance_to_id)}
     for _ in range(args.num_steps_wait):
         obs, _, _, _ = env.step(LIBERO_DUMMY_ACTION)
+    # 四区归属必须用**与掩码同一路**相机的分割,否则区域与被掩像素错位(P4)
+    seg_key = ("robot0_eye_in_hand_segmentation_instance"
+               if getattr(args, "mask_view", "front") == "wrist"
+               else "agentview_segmentation_instance")
     seg_at = {}
     sample_set = set(sample_steps)
     t = 0
     for a in action_seq:
         if t in sample_set:
-            seg_at[t] = obs["agentview_segmentation_instance"].copy()
+            seg_at[t] = obs[seg_key].copy()
         obs, _, _, _ = env.step(a)
         t += 1
         if t >= max(sample_steps) + 1:
@@ -282,7 +293,8 @@ def compute_iss_nmr(client, args, sample_frames, seg_meta, seg_at, desc, masks):
         iss_49, _ = iss_for_timestep(client, rimg, wimg, state, desc, masks,
                                      noise, args.keep_p, args.replan_steps, args.n_keep,
                                      args.action_horizon, args.action_dim,
-                                     iss_rng, args.deterministic)
+                                     iss_rng, args.deterministic,
+                                     mask_view=getattr(args, "mask_view", "front"))
         seg = seg_at.get(step)
         if seg is None:
             logging.warning(f"seg 缺失 @t={step},跳过该点 NMR")
@@ -351,7 +363,8 @@ def run_episode(client, args):
     return {
         "task_suite": args.task_suite_name, "safety_level": args.safety_level,
         "task_index": args.task_index, "episode_index": args.episode_index,
-        "method": args.method, "language": desc,
+        "method": args.method, "mask_view": getattr(args, "mask_view", "front"),
+        "language": desc,
         "done": done, "collide": collide, "steps": total_steps,
         "n_iss_samples": len(samples),
         "nmr_nuis_mean": float(np.mean(nmr_vals)) if nmr_vals else None,
